@@ -6,7 +6,11 @@ publish = false
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-topcoat = { path = "../topcoat/crates/topcoat", features = [
+# Pinned to an exact commit, not a version range: the framework is pre-1.0
+# and still moving, and this app was built and debugged against this exact
+# source. A `path` dependency on a sibling checkout works locally but can't
+# resolve on a host that only clones this repo, hence the `git`+`rev` pin.
+topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "23ded47ce262e63d81f8686ed9e139c8507722bd", features = [
     "tailwind",
     "ui",
     "font-fontsource",
@@ -19,7 +23,7 @@ serde = { version = "1", features = ["derive"] }
 # `default-features = false` cannot be combined with `workspace = true`-style
 # reuse across [dependencies]/[build-dependencies], so this is spelled out
 # separately, same as the framework's own examples do.
-topcoat = { path = "../topcoat/crates/topcoat", default-features = false, features = [
+topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "23ded47ce262e63d81f8686ed9e139c8507722bd", default-features = false, features = [
     "tailwind",
     "icon-iconify",
 ] }
