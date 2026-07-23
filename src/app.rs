@@ -208,9 +208,9 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                         ></div>
                     }
                     <header class="border-b border-border transition-colors duration-300">
-                        <div class="mx-auto flex max-w-2xl items-center justify-between px-4 py-4">
-                            <a href="/" class="text-lg font-semibold tracking-tight">"Ridgeline"</a>
-                            <nav class="flex items-center gap-4 text-sm">
+                        <div class="mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-y-2 px-4 py-4">
+                            <a href="/" class="text-base font-semibold tracking-tight sm:text-lg">"Ridgeline"</a>
+                            <nav class="flex items-center gap-3 text-sm sm:gap-4">
                                 <a href="/" class=(class!("transition-colors hover:text-foreground", "text-foreground font-medium" if path == "/" else "text-muted-foreground"))>
                                     "Home"
                                 </a>
@@ -220,12 +220,12 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                                 <a href="/about" class=(class!("transition-colors hover:text-foreground", "text-foreground font-medium" if path == "/about" else "text-muted-foreground"))>
                                     "About"
                                 </a>
-                                <a href="/rss.xml" class="text-muted-foreground transition-colors hover:text-foreground" aria-label="RSS feed">
+                                <a href="/rss.xml" class="hidden text-muted-foreground transition-colors hover:text-foreground sm:inline-flex" aria-label="RSS feed">
                                     icon(data: feather::RSS, size: 16)
                                 </a>
                                 <a
                                     href="https://github.com/tokio-rs/topcoat"
-                                    class="text-muted-foreground transition-colors hover:text-foreground"
+                                    class="hidden text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
                                     aria-label="Topcoat on GitHub"
                                 >
                                     icon(data: feather::GITHUB, size: 16)
