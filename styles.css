@@ -85,6 +85,23 @@
   body {
     @apply bg-background font-sans text-foreground;
   }
+
+  /* `.prose`/`prose-sm` are used on rendered Markdown, but no typography
+     plugin is installed, so the classes carry no styling of their own. A
+     `<pre>` block (e.g. a fenced code block) then falls back to the browser
+     default of not wrapping, which forces the whole page wider than the
+     viewport instead of scrolling within its own box. */
+  .prose pre {
+    overflow-x: auto;
+  }
+
+  .prose :where(code, a) {
+    overflow-wrap: break-word;
+  }
+
+  .prose :where(img, table) {
+    max-width: 100%;
+  }
 }
 
 @keyframes fade-in-up {
