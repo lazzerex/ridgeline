@@ -1,0 +1,33 @@
+# Topcoat UI install state. Managed by `topcoat ui`.
+version = 1
+components_dir = "src/components"
+
+[theme]
+name = "neutral"
+registry = "topcoat"
+hash = "sha256:9b8dd006bb2ef088367c7f2cb69d6f664a49506cb20867e95676d8668b84d815"
+file = "styles.css"
+
+[registries.topcoat.components.badge]
+hash = "sha256:ab673a6bf9630fd1c313c4c1f269ed4386b24a748dd0fa942d50bd18bfcb022a"
+file = 'src/components\badge.rs'
+
+[registries.topcoat.components.button]
+hash = "sha256:2b0c54b0607f0b4c00d183ffce5e340f3f485a8f0dadbc85b8560656fc4829a4"
+file = 'src/components\button.rs'
+
+[registries.topcoat.components.card]
+hash = "sha256:6c390028dacc0f0d8d1243a426767df3a311ef89833b5652b22e25999a4701ed"
+file = 'src/components\card.rs'
+
+[registries.topcoat.components.input]
+hash = "sha256:93430aeb1d502cad30964d9d1ace9f0c25b9bf90a6b26f953d9656cf311f4f31"
+file = 'src/components\input.rs'
+
+[registries.topcoat.components.label]
+hash = "sha256:6c6bee1e87c58e93c97efcf265c8a76804dac9f6ab3752e4adba37d60e403867"
+file = 'src/components\label.rs'
+
+[registries.topcoat.components.textarea]
+hash = "sha256:a4a0d48419177f4256e9101a49ac892e46eb0130c0d8f1c73f75b352c13b9047"
+file = 'src/components\textarea.rs'

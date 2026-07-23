@@ -1,0 +1,25 @@
+[package]
+name = "topcoat-blog"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+topcoat = { path = "../topcoat/crates/topcoat", features = [
+    "tailwind",
+    "ui",
+    "font-fontsource",
+    "icon-iconify",
+] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+serde = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+# `default-features = false` cannot be combined with `workspace = true`-style
+# reuse across [dependencies]/[build-dependencies], so this is spelled out
+# separately, same as the framework's own examples do.
+topcoat = { path = "../topcoat/crates/topcoat", default-features = false, features = [
+    "tailwind",
+    "icon-iconify",
+] }
