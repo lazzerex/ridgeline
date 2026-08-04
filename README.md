@@ -64,18 +64,10 @@ styles.css                               Tailwind entry point and design tokens
 
 ## Running it
 
-Ridgeline depends on the Topcoat framework source as a local path dependency, pinned this way because the framework is pre-1.0 and still moving. It expects a sibling checkout:
+Ridgeline depends on the Topcoat framework, pinned to an exact git revision because the framework is pre-1.0 and still moving. Nothing else needs to be checked out alongside it:
 
 ```
-topcoat-framework/
-  topcoat/         framework source
-  topcoat-blog/    this project
-```
-
-With that layout in place:
-
-```
-cd topcoat-blog
+cd ridgeline
 topcoat dev
 ```
 
