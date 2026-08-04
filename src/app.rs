@@ -1,4 +1,4 @@
-mod about;
+﻿mod about;
 mod api;
 mod items;
 mod rss;
@@ -9,7 +9,7 @@ use topcoat::{
     Result,
     asset::{Asset, asset},
     context::{Cx, CxBuilder, app_context, memoize},
-    cookie::{Cookie, Cookies, cookie_store, cookies, time::Duration},
+    cookie::{Cookie, Cookies, SameSite, cookie_store, cookies, time::Duration},
     font::fontsource::fontsource_font,
     icon::icon,
     router::{
@@ -24,9 +24,10 @@ use topcoat::{
 };
 
 use crate::{
-    board::{Board, avatar_color},
+    board::Board,
     rate_limit::{RateLimiter, client_key},
     components::{
+        avatar::avatar,
         button::{ButtonSize, ButtonVariant, button_variants},
         input::input,
         label::label,
@@ -45,6 +46,22 @@ not_found!("/");
 
 const FAVICON: Asset = asset!("./assets/favicon.svg");
 
+// voted state rides a data attribute so the class list can stay static
+pub(crate) const VOTE_BUTTON: &str = "text-muted-foreground enabled:hover:text-foreground \
+    disabled:opacity-40 active:scale-[0.97] \
+    transition-[color,background-color,transform] duration-150 \
+    data-[voted=true]:text-primary data-[voted=true]:animate-vote-pop";
+
+/// The application jar. `CookieStore::commit` writes with no `Path`, so a
+/// cookie set inside a `#[procedure]` would otherwise scope itself to
+/// `/_topcoat/procedures/...` and never be sent back to a page.
+fn jar(cx: &Cx) -> impl Cookies {
+    cookies(cx)
+        .default_path("/")
+        .default_http_only(true)
+        .default_same_site(SameSite::Lax)
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Votes {
     // a cookie from a previous run counts as having voted for nothing
@@ -54,7 +71,7 @@ struct Votes {
 
 pub(crate) fn has_voted(cx: &Cx, item_id: u64) -> bool {
     let board: &Board = app_context(cx);
-    let store = cookie_store::<Votes, _>(cookies(cx), "votes").parse_or_default();
+    let store = cookie_store::<Votes, _>(jar(cx), "votes").parse_or_default();
     let votes = store.read();
     votes.epoch == board.epoch() && votes.ids.contains(&item_id)
 }
@@ -66,7 +83,7 @@ pub(crate) fn upvote(cx: &Cx, item_id: u64) -> Result<u32> {
     }
     let score = board.upvote(item_id).unwrap_or(0);
     let epoch = board.epoch();
-    cookie_store::<Votes, _>(cookies(cx), "votes")
+    cookie_store::<Votes, _>(jar(cx), "votes")
         .parse_or_default()
         .update(|votes| {
             if votes.epoch != epoch {
@@ -81,7 +98,7 @@ pub(crate) fn upvote(cx: &Cx, item_id: u64) -> Result<u32> {
 
 #[memoize]
 fn theme(cx: &Cx) -> &'static str {
-    match cookies(cx).get("theme") {
+    match jar(cx).get("theme") {
         Some(cookie) if cookie.value() == "dark" => "dark",
         _ => "light",
     }
@@ -90,7 +107,7 @@ fn theme(cx: &Cx) -> &'static str {
 #[procedure]
 async fn toggle_theme(cx: &Cx) -> Result<String> {
     let next = if *theme(cx) == "dark" { "light" } else { "dark" };
-    cookies(cx).add(
+    jar(cx).add(
         Cookie::build(("theme", next))
             .path("/")
             .max_age(Duration::days(365))
@@ -162,12 +179,10 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                 signal dark_signal = dark ;
                 signal progress = 0.0;
 
+                // theme wrapper carries only the dark class, so the shell's classes stay static
+                <div :class=$(if dark_signal.get() { "dark" } else { "" })>
                 <div
-                    :class=$(if dark_signal.get() {
-                        "dark flex min-h-screen flex-col bg-background font-sans text-foreground antialiased transition-colors duration-300"
-                    } else {
-                        "flex min-h-screen flex-col bg-background font-sans text-foreground antialiased transition-colors duration-300"
-                    })
+                    class="flex min-h-screen flex-col bg-background font-sans text-foreground antialiased transition-colors duration-300"
                     if reading {
                         @scroll=$(|_e: Event| {
                             progress.set(raw!(
@@ -230,6 +245,7 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                     <footer class="border-t border-border py-4 text-center text-xs text-muted-foreground transition-colors duration-300">
                         "Built with " <a href="https://github.com/tokio-rs/topcoat" class="underline underline-offset-2 transition-colors hover:text-foreground">"Topcoat"</a> ". Source: " <a href="https://github.com/tokio-rs/topcoat" class="underline underline-offset-2 transition-colors hover:text-foreground">"tokio-rs/topcoat"</a> "."
                     </footer>
+                </div>
                 </div>
             </body>
         </html>
@@ -336,11 +352,8 @@ async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
                         <button
                             aria-label="Upvote"
                             :disabled=$(voted.get())
-                            :class=$(if voted.get() {
-                                "enabled:hover:text-foreground disabled:opacity-40 transition-all active:scale-[0.97] text-primary animate-vote-pop"
-                            } else {
-                                "enabled:hover:text-foreground disabled:opacity-40 transition-all active:scale-[0.97] text-muted-foreground"
-                            })
+                            :data-voted=$(if voted.get() { "true" } else { "false" })
+                            class=(VOTE_BUTTON)
                             @click=$(async |_e| {
                                 score.set(upvote_item(item_id.get()).await);
                                 voted.set(true);
@@ -358,10 +371,7 @@ async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
                             None => "",
                         }
                         <p class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <span
-                                class="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
-                                style=(format!("background: {}", avatar_color(&item.author)))
-                            >(item.author.chars().next().unwrap_or('?').to_uppercase().to_string())</span>
+                            avatar(name: item.author.clone())
                             (item.author.clone()) " - " (crate::board::time_ago(item.created_at)) " - "
                             <a href=(format!("/items/{}", item.id)) class="hover:underline">(comment_count.to_string()) " comments"</a>
                         </p>
