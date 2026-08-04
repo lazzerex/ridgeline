@@ -7,15 +7,14 @@ use topcoat::{
         error::{RouterErrorExt, SeeOther, see_other},
         page, path_param, query_params, route,
     },
-    view::{attributes, view},
+    view::{attributes, class, view},
 };
 
 use crate::{
-    app::{has_voted, upvote_item},
-    board::{
-        Board, MAX_AUTHOR, MAX_BODY, Markdown, avatar_color, over_limit, render_comments, time_ago,
-    },
+    app::{VOTE_BUTTON, has_voted, upvote_item},
+    board::{Board, MAX_AUTHOR, MAX_BODY, Markdown, over_limit, render_comments, time_ago},
     components::{
+        avatar::avatar,
         badge::{BadgeVariant, badge},
         button::button,
         input::input,
@@ -64,11 +63,8 @@ async fn item_detail(cx: &Cx) -> Result {
                 <button
                     aria-label="Upvote"
                     :disabled=$(voted.get())
-                    :class=$(if voted.get() {
-                        "inline-flex items-center gap-1 enabled:hover:text-foreground disabled:opacity-40 transition-all active:scale-[0.97] text-primary animate-vote-pop"
-                    } else {
-                        "inline-flex items-center gap-1 enabled:hover:text-foreground disabled:opacity-40 transition-all active:scale-[0.97]"
-                    })
+                    :data-voted=$(if voted.get() { "true" } else { "false" })
+                    class=(class!("inline-flex items-center gap-1", VOTE_BUTTON))
                     @click=$(async |_e| {
                         score.set(upvote_item(item_id.get()).await);
                         voted.set(true);
@@ -78,10 +74,7 @@ async fn item_detail(cx: &Cx) -> Result {
                     $(score.get()) " points"
                 </button>
                 <span class="flex items-center gap-1.5">
-                    <span
-                        class="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
-                        style=(format!("background: {}", avatar_color(&item.author)))
-                    >(item.author.chars().next().unwrap_or('?').to_uppercase().to_string())</span>
+                    avatar(name: item.author.clone())
                     "by " (item.author.clone())
                 </span>
                 <span>(time_ago(item.created_at))</span>
@@ -95,7 +88,7 @@ async fn item_detail(cx: &Cx) -> Result {
                 None => "",
             }
             match item.body.clone() {
-                Some(body) => <div class="prose prose-sm mt-4 max-w-none">(Markdown(&body))</div>,
+                Some(body) => <div class="markdown mt-4">(Markdown(&body))</div>,
                 None => "",
             }
         </article>
