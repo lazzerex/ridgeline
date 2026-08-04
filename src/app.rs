@@ -7,13 +7,14 @@ mod submit;
 use serde::{Deserialize, Serialize};
 use topcoat::{
     Result,
+    asset::{Asset, asset},
     context::{Cx, CxBuilder, app_context, memoize},
     cookie::{Cookie, Cookies, cookie_store, cookies, time::Duration},
     font::fontsource::fontsource_font,
     icon::icon,
     router::{
-        Body, IntoResponse, NotFoundError, Next, Response, StatusCode, layer, layout, page,
-        query_params, route, uri,
+        Body, Next, StatusCode, error::NotFoundError, layer, layout, not_found, page, query_params,
+        request::uri, response::Response,
     },
     runtime::{Event, procedure, shard},
     view::{attributes, class, view},
@@ -30,51 +31,19 @@ use crate::{
 
 topcoat::icon::iconify::include!("feather");
 
-// `module_router!()` collects `#[page]`/`#[layout]`/`#[layer]`/`#[route]` on
-// its own; `main` still chains a plain `.discover()` on top to pick up the
-// `#[procedure]`s, the `#[shard]`, and the explicit-path RSS route.
+// module_router misses procedures, shards and explicit-path routes; main adds .discover()
 pub fn router() -> topcoat::router::RouterBuilder {
     topcoat::router::module_router!()
 }
 
-// `asset!()` calls declared in a *binary* crate lose their scanner marker on
-// this toolchain (reproduced with the framework's own `examples/asset`), so
-// these two are served directly from the compiled binary instead of going
-// through `AssetBundle`.
-struct Css(&'static str);
+// without a catch-all, unmatched urls skip root_layout
+not_found!("/");
 
-impl IntoResponse for Css {
-    fn into_response(self, _cx: &Cx) -> Result<Response> {
-        Ok(Response::builder()
-            .header("Content-Type", "text/css; charset=utf-8")
-            .body(Body::from(self.0))?)
-    }
-}
-
-#[route(GET "/styles.css")]
-async fn styles() -> Result<Css> {
-    Ok(Css(include_str!(concat!(env!("OUT_DIR"), "/tailwind.css"))))
-}
-
-struct Svg(&'static [u8]);
-
-impl IntoResponse for Svg {
-    fn into_response(self, _cx: &Cx) -> Result<Response> {
-        Ok(Response::builder()
-            .header("Content-Type", "image/svg+xml")
-            .body(Body::from(self.0))?)
-    }
-}
-
-#[route(GET "/favicon.svg")]
-async fn favicon() -> Result<Svg> {
-    Ok(Svg(include_bytes!("assets/favicon.svg")))
-}
+const FAVICON: Asset = asset!("./assets/favicon.svg");
 
 #[derive(Default, Serialize, Deserialize)]
 struct Votes {
-    // A cookie from a previous server run, before an in-memory restart, has
-    // a different epoch and is treated as if it voted for nothing.
+    // a cookie from a previous run counts as having voted for nothing
     epoch: u64,
     ids: Vec<u64>,
 }
@@ -164,22 +133,15 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                     name="description"
                     content="Ridgeline: a link and discussion board built with Topcoat, Tokio's server-rendered Rust framework."
                 >
-                <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+                <link rel="icon" type="image/svg+xml" href=(FAVICON)>
                 <link rel="alternate" type="application/rss+xml" title="Ridgeline" href="/rss.xml">
                 topcoat::font::link(font: fontsource_font!(GEIST))
-                <link rel="stylesheet" href="/styles.css">
+                <link rel="stylesheet" href=(topcoat::tailwind::stylesheet!())>
                 topcoat::dev::script()
                 topcoat::runtime::script()
             </head>
             <body>
-                // The browser runtime only hydrates inside `document.body` (it
-                // never scans `<html>`/`<head>`); a signal declared before
-                // `<html>` renders its marker comment outside that scan root; the
-                // marker is `document.body`-adjacent, but this stray declares them
-                // before `<body>` even opens. Declaring them here, and binding the
-                // dark class + scroll listener to a wrapper `<div>` instead of
-                // `<html>`/`<body>` themselves, keeps every marker inside the
-                // scanned subtree.
+                // runtime only hydrates inside body; a signal declared outside it kills the whole page
                 signal dark_signal = dark ;
                 signal progress = 0.0;
 
@@ -257,8 +219,6 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
     }
 }
 
-// The tag pills below are plain links (server-rendered, no JS); the search
-// box narrows the same list live via the `front_page_items` shard.
 #[query_params(error = redirect("?"))]
 struct BoardQuery {
     tag: Option<String>,
