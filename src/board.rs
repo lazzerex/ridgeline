@@ -12,6 +12,8 @@ use topcoat::{
     view::{NodeViewParts, PartsWriter, View, view},
 };
 
+use crate::components::avatar::avatar;
+
 #[derive(Clone)]
 pub struct Item {
     pub id: u64,
@@ -427,13 +429,10 @@ pub async fn render_comments(cx: &Cx, comments: &[Comment], parent_id: Option<u6
         for (comment, subtree) in rendered {
             <div class="mt-3 border-l border-border pl-3">
                 <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span
-                        class="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
-                        style=(format!("background: {}", avatar_color(&comment.author)))
-                    >(comment.author.chars().next().unwrap_or('?').to_uppercase().to_string())</span>
+                    avatar(name: comment.author.clone())
                     (comment.author.clone()) " - " (time_ago(comment.created_at))
                 </p>
-                <div class="prose prose-sm mt-1 max-w-none text-sm">(Markdown(&comment.body))</div>
+                <div class="markdown mt-1 text-sm">(Markdown(&comment.body))</div>
                 (subtree)
             </div>
         }
