@@ -6,11 +6,8 @@ publish = false
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-# Pinned to an exact commit, not a version range: the framework is pre-1.0
-# and still moving, and this app was built and debugged against this exact
-# source. A `path` dependency on a sibling checkout works locally but can't
-# resolve on a host that only clones this repo, hence the `git`+`rev` pin.
-topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "23ded47ce262e63d81f8686ed9e139c8507722bd", features = [
+# pinned to an exact rev: pre-1.0 and still moving
+topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "84214ca9e67eaecafb2de4fe11504451d8ecb1f1", features = [
     "tailwind",
     "ui",
     "font-fontsource",
@@ -18,12 +15,11 @@ topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "23ded47ce262
 ] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 serde = { version = "1", features = ["derive"] }
+ammonia = "4"
 
 [build-dependencies]
-# `default-features = false` cannot be combined with `workspace = true`-style
-# reuse across [dependencies]/[build-dependencies], so this is spelled out
-# separately, same as the framework's own examples do.
-topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "23ded47ce262e63d81f8686ed9e139c8507722bd", default-features = false, features = [
+# spelled out separately because default-features = false cannot be shared with [dependencies]
+topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "84214ca9e67eaecafb2de4fe11504451d8ecb1f1", default-features = false, features = [
     "tailwind",
     "icon-iconify",
 ] }
