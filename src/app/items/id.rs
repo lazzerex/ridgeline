@@ -2,13 +2,19 @@ use topcoat::{
     Result,
     context::{Cx, app_context},
     icon::icon,
-    router::{Form, RouterErrorExt, SeeOther, page, path_param, query_params, route, see_other},
+    router::{
+        content::Form,
+        error::{RouterErrorExt, SeeOther, see_other},
+        page, path_param, query_params, route,
+    },
     view::{attributes, view},
 };
 
 use crate::{
     app::{has_voted, upvote_item},
-    board::{Board, Markdown, avatar_color, render_comments, time_ago},
+    board::{
+        Board, MAX_AUTHOR, MAX_BODY, Markdown, avatar_color, over_limit, render_comments, time_ago,
+    },
     components::{
         badge::{BadgeVariant, badge},
         button::button,
@@ -20,9 +26,8 @@ use crate::{
 
 topcoat::icon::iconify::include!("feather");
 
-// The `id` module's own segment becomes `{item_id}` here.
-#[path_param(error = not_found)]
-struct ItemId(u64);
+// overrides the id module's segment, so this serves /items/{item_id}
+path_param!(item_id: u64, error = not_found);
 
 #[query_params]
 struct ItemError {
@@ -100,17 +105,16 @@ async fn item_detail(cx: &Cx) -> Result {
 
             match error.as_deref() {
                 Some("empty_comment") => <p class="mt-2 text-sm text-destructive">"Comment can't be empty."</p>,
+                Some("too_long") => <p class="mt-2 text-sm text-destructive">"That comment is too long."</p>,
                 _ => "",
             }
 
-            // Only top-level comments can be posted from this form; the
-            // renderer below supports arbitrary nesting (see the seed data
-            // in `Board::seeded`).
+            // posts top-level only; the renderer handles arbitrary nesting
             <form method="post" class="mt-4 flex flex-col gap-2">
                 label(attrs: attributes! { for="comment-author" }, "Name")
-                input(attrs: attributes! { id="comment-author" name="author" placeholder="Anonymous" })
+                input(attrs: attributes! { id="comment-author" name="author" maxlength=(MAX_AUTHOR.to_string()) placeholder="Anonymous" })
                 label(attrs: attributes! { for="comment-body" }, "Comment")
-                textarea(attrs: attributes! { id="comment-body" name="body" required=(true) placeholder="Markdown supported." })
+                textarea(attrs: attributes! { id="comment-body" name="body" required=(true) maxlength=(MAX_BODY.to_string()) placeholder="Markdown supported." })
                 <div>
                     button(attrs: attributes! { type="submit" }, "Post comment")
                 </div>
@@ -135,6 +139,9 @@ async fn add_comment(cx: &Cx, Form(form): Form<NewComment>) -> Result<SeeOther> 
 
     if form.body.trim().is_empty() {
         return Ok(see_other(&format!("/items/{item_id}?error=empty_comment#comments")));
+    }
+    if over_limit(&form.body, MAX_BODY) || over_limit(&form.author, MAX_AUTHOR) {
+        return Ok(see_other(&format!("/items/{item_id}?error=too_long#comments")));
     }
 
     let board: &Board = app_context(cx);
