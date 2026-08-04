@@ -1,7 +1,12 @@
 use topcoat::{
     Result,
     context::{Cx, app_context},
-    router::{Body, IntoResponse, Response, header, headers, route},
+    router::{
+        Body, header,
+        request::headers,
+        response::{IntoResponse, Response},
+        route,
+    },
 };
 
 use crate::board::Board;
@@ -16,8 +21,7 @@ impl IntoResponse for Rss {
     }
 }
 
-// `rss.rs` would derive `/rss` from the module tree; the explicit path here
-// overrides that to serve the conventional `/rss.xml`.
+// explicit path overrides the /rss the module tree would derive
 #[route(GET "/rss.xml")]
 async fn feed(cx: &Cx) -> Result<Rss> {
     let board: &Board = app_context(cx);
@@ -49,9 +53,7 @@ async fn feed(cx: &Cx) -> Result<Rss> {
     Ok(Rss(xml))
 }
 
-// Item titles and bodies come from user submissions; escape them before
-// they land in the feed so a submitted `<` or `&` can't produce malformed
-// or spoofed markup for feed readers.
+// titles and bodies are user-submitted, so they cannot reach the feed unescaped
 fn escape_xml(input: &str) -> String {
     input
         .replace('&', "&amp;")
