@@ -13,8 +13,11 @@ use topcoat::{
     font::fontsource::fontsource_font,
     icon::icon,
     router::{
-        Body, Next, StatusCode, error::NotFoundError, layer, layout, not_found, page, query_params,
-        request::uri, response::Response,
+        Body, Method, Next, StatusCode,
+        error::{NotFoundError, too_many_requests},
+        layer, layout, not_found, page, query_params,
+        request::{headers, method, uri},
+        response::Response,
     },
     runtime::{Event, procedure, shard},
     view::{attributes, class, view},
@@ -22,6 +25,7 @@ use topcoat::{
 
 use crate::{
     board::{Board, avatar_color},
+    rate_limit::{RateLimiter, client_key},
     components::{
         button::{ButtonSize, ButtonVariant, button_variants},
         input::input,
@@ -95,9 +99,22 @@ async fn toggle_theme(cx: &Cx) -> Result<String> {
     Ok(next.to_owned())
 }
 
+// one layer, because discovered layers must have unique paths and this is the root
 #[layer]
-async fn request_log(cx: &mut CxBuilder, body: Body, next: Next<'_>) -> Result<Response> {
+async fn request_layer(cx: &mut CxBuilder, body: Body, next: Next<'_>) -> Result<Response> {
     let start = std::time::Instant::now();
+
+    // reads are cheap and cacheable; only writes are worth limiting
+    if !matches!(*method(cx), Method::GET | Method::HEAD | Method::OPTIONS) {
+        let limiter: &RateLimiter = app_context(cx);
+        let forwarded = headers(cx)
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok());
+        if let Err(retry_after) = limiter.check(client_key(forwarded)) {
+            return Err(too_many_requests(retry_after).into());
+        }
+    }
+
     let response = next.run(cx, body).await?;
     println!("{} in {:?}", response.status(), start.elapsed());
     Ok(response)
