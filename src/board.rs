@@ -1,6 +1,6 @@
-use std::{
+﻿use std::{
     sync::{
-        Mutex,
+        Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -56,7 +56,10 @@ impl Board {
             items: Mutex::new(Vec::new()),
             comments: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
-            epoch: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
+            epoch: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
         };
 
         let now = SystemTime::now();
@@ -159,17 +162,27 @@ impl Board {
         board
     }
 
+    // recover from poisoning rather than unwrap: one panicking handler must not
+    // wedge every later request
+    fn items(&self) -> MutexGuard<'_, Vec<Item>> {
+        self.items.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn comments(&self) -> MutexGuard<'_, Vec<Comment>> {
+        self.comments.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn push_item(&self, mut item: Item) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         item.id = id;
-        self.items.lock().unwrap().push(item);
+        self.items().push(item);
         id
     }
 
     fn push_comment(&self, mut comment: Comment) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         comment.id = id;
-        self.comments.lock().unwrap().push(comment);
+        self.comments().push(comment);
         id
     }
 
@@ -188,7 +201,7 @@ impl Board {
     }
 
     pub fn submit_comment(&self, item_id: u64, parent_id: Option<u64>, author: String, body: String) -> Option<u64> {
-        if !self.items.lock().unwrap().iter().any(|item| item.id == item_id) {
+        if !self.items().iter().any(|item| item.id == item_id) {
             return None;
         }
         Some(self.push_comment(Comment {
@@ -202,14 +215,14 @@ impl Board {
     }
 
     pub fn upvote(&self, item_id: u64) -> Option<u32> {
-        let mut items = self.items.lock().unwrap();
+        let mut items = self.items();
         let item = items.iter_mut().find(|item| item.id == item_id)?;
         item.score += 1;
         Some(item.score)
     }
 
     pub fn all_tags(&self) -> Vec<&'static str> {
-        let mut tags: Vec<&'static str> = self.items.lock().unwrap().iter().flat_map(|item| item.tags.iter().copied()).collect();
+        let mut tags: Vec<&'static str> = self.items().iter().flat_map(|item| item.tags.iter().copied()).collect();
         tags.sort_unstable();
         tags.dedup();
         tags
@@ -217,9 +230,7 @@ impl Board {
 
     pub fn ranked_items(&self, tag: &str) -> Vec<Item> {
         let mut items: Vec<Item> = self
-            .items
-            .lock()
-            .unwrap()
+            .items()
             .iter()
             .filter(|item| tag.is_empty() || item.tags.contains(&tag))
             .cloned()
@@ -229,15 +240,15 @@ impl Board {
     }
 
     pub fn get_item(&self, item_id: u64) -> Option<Item> {
-        self.items.lock().unwrap().iter().find(|item| item.id == item_id).cloned()
+        self.items().iter().find(|item| item.id == item_id).cloned()
     }
 
     pub fn comment_count(&self, item_id: u64) -> usize {
-        self.comments.lock().unwrap().iter().filter(|comment| comment.item_id == item_id).count()
+        self.comments().iter().filter(|comment| comment.item_id == item_id).count()
     }
 
     pub fn comments_for(&self, item_id: u64) -> Vec<Comment> {
-        let mut comments: Vec<Comment> = self.comments.lock().unwrap().iter().filter(|comment| comment.item_id == item_id).cloned().collect();
+        let mut comments: Vec<Comment> = self.comments().iter().filter(|comment| comment.item_id == item_id).cloned().collect();
         comments.sort_unstable_by_key(|comment| comment.created_at);
         comments
     }
@@ -247,7 +258,7 @@ impl Board {
     }
 
     pub fn total_comment_count(&self) -> usize {
-        self.comments.lock().unwrap().len()
+        self.comments().len()
     }
 }
 
