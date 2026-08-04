@@ -97,7 +97,8 @@ impl ButtonSize {
 /// Every button carries a border (colored per variant) so that the `Outline`
 /// variant, which only recolors it, does not change the button's dimensions.
 const BASE: &str = "inline-flex shrink-0 items-center justify-center border \
-    font-medium whitespace-nowrap transition-all outline-none select-none \
+    font-medium whitespace-nowrap outline-none select-none \
+    transition-[color,background-color,border-color,box-shadow,transform] duration-150 \
     focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 \
     focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 \
     active:scale-[0.97]";
