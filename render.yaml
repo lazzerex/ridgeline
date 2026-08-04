@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: ridgeline
+    runtime: rust
+    plan: free
+    branch: master
+
+    buildCommand: >-
+      cargo install --git https://github.com/tokio-rs/topcoat.git
+      --rev 84214ca9e67eaecafb2de4fe11504451d8ecb1f1 topcoat-cli --locked &&
+      cargo build --release &&
+      topcoat asset bundle --release
+    startCommand: ./target/release/ridgeline
+
+    healthCheckPath: /api/health
+
+    numInstances: 1
+
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
