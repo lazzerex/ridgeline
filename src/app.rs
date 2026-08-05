@@ -1,6 +1,9 @@
 ﻿mod about;
 mod api;
 mod items;
+mod login;
+mod logout;
+mod register;
 mod rss;
 mod submit;
 
@@ -24,6 +27,7 @@ use topcoat::{
 };
 
 use crate::{
+    auth::current_user,
     board::Board,
     rate_limit::{RateLimiter, client_key},
     components::{
@@ -142,6 +146,7 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
     let path = uri(cx).path();
     let dark = *theme(cx) == "dark";
     let reading = path.starts_with("/items/");
+    let viewer = current_user(cx).await?;
 
     let content = match slot {
         Err(error) if error.downcast_ref::<NotFoundError>().is_some() => view! {
@@ -214,6 +219,20 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                                 <a href="/about" class=(class!("transition-colors hover:text-foreground", "text-foreground font-medium" if path == "/about" else "text-muted-foreground"))>
                                     "About"
                                 </a>
+                                match viewer {
+                                    Some(user) => <span class="flex items-center gap-3 sm:gap-4">
+                                        <span class="text-foreground">(user.username.clone())</span>
+                                        <form method="post" action="/logout">
+                                            <button type="submit" class="text-muted-foreground transition-colors hover:text-foreground">
+                                                "Sign out"
+                                            </button>
+                                        </form>
+                                    </span>,
+                                    None => <a
+                                        href="/login"
+                                        class=(class!("transition-colors hover:text-foreground", "text-foreground font-medium" if path == "/login" else "text-muted-foreground"))
+                                    >"Sign in"</a>,
+                                }
                                 <a href="/rss.xml" class="hidden text-muted-foreground transition-colors hover:text-foreground sm:inline-flex" aria-label="RSS feed">
                                     icon(data: feather::RSS, size: 16)
                                 </a>

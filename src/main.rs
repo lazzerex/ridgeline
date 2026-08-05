@@ -1,4 +1,5 @@
 mod app;
+mod auth;
 mod board;
 mod components;
 mod db;
@@ -9,6 +10,7 @@ use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
     cookie::RouterBuilderCookieExt,
     router::RouterBuilderDiscoverExt,
+    session::{RouterBuilderSessionExt, SessionConfig},
 };
 
 use board::Board;
@@ -30,6 +32,7 @@ async fn main() {
     let router = app::router()
         .discover()
         .cookies()
+        .sessions(SessionConfig::default())
         .assets(AssetBundle::load().expect(
             "asset bundle not found; run `topcoat asset bundle` after building, or the \
              stylesheet and favicon will be missing",

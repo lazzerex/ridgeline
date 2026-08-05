@@ -18,6 +18,7 @@ serde = { version = "1", features = ["derive"] }
 ammonia = "4"
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "time", "migrate"] }
 dotenvy = "0.15.7"
+argon2 = "0.5.3"
 time = { version = "0.3.55", default-features = false }
 
 [build-dependencies]

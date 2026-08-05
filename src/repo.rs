@@ -1,3 +1,5 @@
+pub mod users;
+
 use sqlx::postgres::PgPool;
 
 /// Shallow liveness probe: proves the pool can still reach the database.
