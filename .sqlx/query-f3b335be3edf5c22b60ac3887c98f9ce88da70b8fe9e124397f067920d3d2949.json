@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update articles set comment_count = comment_count + 1 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f3b335be3edf5c22b60ac3887c98f9ce88da70b8fe9e124397f067920d3d2949"
+}

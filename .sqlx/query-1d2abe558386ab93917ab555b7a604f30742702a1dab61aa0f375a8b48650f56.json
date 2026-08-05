@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        select distinct unnest(tags) as \"tag!\"\n        from articles where status = 'published'\n        order by 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tag!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1d2abe558386ab93917ab555b7a604f30742702a1dab61aa0f375a8b48650f56"
+}

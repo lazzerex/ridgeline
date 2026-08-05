@@ -1,3 +1,5 @@
+pub mod articles;
+pub mod comments;
 pub mod users;
 
 use sqlx::postgres::PgPool;

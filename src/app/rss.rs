@@ -9,7 +9,9 @@ use topcoat::{
     },
 };
 
-use crate::board::Board;
+use sqlx::postgres::PgPool;
+
+use crate::repo::articles;
 
 struct Rss(String);
 
@@ -24,14 +26,14 @@ impl IntoResponse for Rss {
 // explicit path overrides the /rss the module tree would derive
 #[route(GET "/rss.xml")]
 async fn feed(cx: &Cx) -> Result<Rss> {
-    let board: &Board = app_context(cx);
+    let pool: &PgPool = app_context(cx);
     let base = headers(cx)
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .map_or_else(|| "http://localhost:3000".to_owned(), |host| format!("http://{host}"));
 
     let mut items_xml = String::new();
-    for item in board.ranked_items("").into_iter().take(20) {
+    for item in articles::list(pool, None, None).await?.into_iter().take(20) {
         let link = item.url.clone().unwrap_or_else(|| format!("{base}/items/{}", item.id));
         let guid = format!("{base}/items/{}", item.id);
         items_xml.push_str(&format!(

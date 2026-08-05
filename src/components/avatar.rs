@@ -4,7 +4,7 @@ use topcoat::{
     view::{Attributes, class, component, view},
 };
 
-use crate::board::avatar_color;
+use crate::content::avatar_color;
 
 /// Author initial on a hue derived from the name.
 ///

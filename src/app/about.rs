@@ -16,11 +16,10 @@ async fn about() -> Result {
             card_header(card_title("What this is"))
             card_content(
                 <p class="text-sm text-muted-foreground">
-                    "Ridgeline is a small link-and-discussion board, built to exercise "
+                    "Ridgeline is a link-and-discussion board built on "
                     <a href="https://github.com/tokio-rs/topcoat" class="underline underline-offset-2">"Topcoat"</a>
-                    ", Tokio's early-stage, server-rendered Rust framework. Submissions, votes, and comments live in "
-                    "process memory (see " <code class="rounded bg-foreground/5 px-1">"src/board.rs"</code> "), so they reset on restart -- "
-                    "there is no database and no login, both deliberate choices for a demo this size rather than corners cut around missing framework features."
+                    ", Tokio's early-stage, server-rendered Rust framework. Submissions, votes, and comments are stored in "
+                    "PostgreSQL, so they survive a restart. Reading is open to everyone; submitting and commenting need an account."
                 </p>
             )
         )
@@ -33,7 +32,8 @@ async fn about() -> Result {
                     <li>"Module-based routing, nested layouts, and a request-logging layer"</li>
                     <li>"A live search " <code class="rounded bg-foreground/5 px-1">"#[shard]"</code> " and a bookmarkable " <code class="rounded bg-foreground/5 px-1">"?tag="</code> " filter, side by side"</li>
                     <li>"Upvotes and the theme toggle via " <code class="rounded bg-foreground/5 px-1">"#[procedure]"</code> ", both signal-backed"</li>
-                    <li>"A typed cookie store tracking which items this browser already upvoted"</li>
+                    <li>"Session authentication with " <code class="rounded bg-foreground/5 px-1">"argon2"</code> " hashing, storing only a token hash"</li>
+                    <li>"A repository layer over " <code class="rounded bg-foreground/5 px-1">"sqlx"</code> " with compile-time checked queries"</li>
                     <li>"Plain HTML forms for submitting items and comments, with server-side validation"</li>
                     <li>"A branded 404 page and a scroll-driven reading-progress bar (via " <code class="rounded bg-foreground/5 px-1">"raw!"</code> ")"</li>
                     <li>"A recursive comment-tree renderer, boxed to satisfy Rust's async recursion rules"</li>

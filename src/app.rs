@@ -8,6 +8,7 @@ mod rss;
 mod submit;
 
 use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
     asset::{Asset, asset},
@@ -28,8 +29,9 @@ use topcoat::{
 
 use crate::{
     auth::current_user,
-    board::Board,
+    content::{domain_of, time_ago},
     rate_limit::{RateLimiter, client_key},
+    repo::articles,
     components::{
         avatar::avatar,
         button::{ButtonSize, ButtonVariant, button_variants},
@@ -66,36 +68,32 @@ fn jar(cx: &Cx) -> impl Cookies {
         .default_same_site(SameSite::Lax)
 }
 
+// stopgap until 1.5 moves votes into their own table keyed on the voter
 #[derive(Default, Serialize, Deserialize)]
 struct Votes {
-    // a cookie from a previous run counts as having voted for nothing
-    epoch: u64,
-    ids: Vec<u64>,
+    ids: Vec<i64>,
 }
 
-pub(crate) fn has_voted(cx: &Cx, item_id: u64) -> bool {
-    let board: &Board = app_context(cx);
-    let store = cookie_store::<Votes, _>(jar(cx), "votes").parse_or_default();
-    let votes = store.read();
-    votes.epoch == board.epoch() && votes.ids.contains(&item_id)
-}
-
-pub(crate) fn upvote(cx: &Cx, item_id: u64) -> Result<u32> {
-    let board: &Board = app_context(cx);
-    if has_voted(cx, item_id) {
-        return Ok(board.get_item(item_id).map_or(0, |item| item.score));
-    }
-    let score = board.upvote(item_id).unwrap_or(0);
-    let epoch = board.epoch();
+pub(crate) fn has_voted(cx: &Cx, item_id: i64) -> bool {
     cookie_store::<Votes, _>(jar(cx), "votes")
         .parse_or_default()
-        .update(|votes| {
-            if votes.epoch != epoch {
-                votes.epoch = epoch;
-                votes.ids.clear();
-            }
-            votes.ids.push(item_id);
-        })
+        .read()
+        .ids
+        .contains(&item_id)
+}
+
+pub(crate) async fn upvote(cx: &Cx, item_id: i64) -> Result<f64> {
+    let pool: &PgPool = app_context(cx);
+    if has_voted(cx, item_id) {
+        return Ok(articles::get(pool, item_id)
+            .await?
+            .map_or(0.0, |item| item.score));
+    }
+
+    let score = articles::increment_score(pool, item_id).await?;
+    cookie_store::<Votes, _>(jar(cx), "votes")
+        .parse_or_default()
+        .update(|votes| votes.ids.push(item_id))
         .commit()?;
     Ok(score)
 }
@@ -280,10 +278,9 @@ struct BoardQuery {
 async fn home(cx: &Cx) -> Result {
     let query = query_params::<BoardQuery>(cx)?;
     let active_tag = query.tag.clone().unwrap_or_default();
-    let board: &Board = app_context(cx);
-    let tags = board.all_tags();
-    let total_items = board.ranked_items("").len();
-    let total_comments = board.total_comment_count();
+    let pool: &PgPool = app_context(cx);
+    let tags = articles::tags(pool).await?;
+    let (total_items, total_comments) = articles::totals(pool).await?;
 
     view! {
         signal search = String::new();
@@ -339,14 +336,14 @@ async fn home(cx: &Cx) -> Result {
 
 #[shard]
 async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
-    let board: &Board = app_context(cx);
-    let needle = query.trim().to_lowercase();
-
-    let items: Vec<_> = board
-        .ranked_items(&tag)
-        .into_iter()
-        .filter(|item| needle.is_empty() || item.title.to_lowercase().contains(&needle))
-        .collect();
+    let pool: &PgPool = app_context(cx);
+    let needle = query.trim();
+    let items = articles::list(
+        pool,
+        (!tag.is_empty()).then_some(tag.as_str()),
+        (!needle.is_empty()).then_some(needle),
+    )
+    .await?;
 
     view! {
         if items.is_empty() {
@@ -354,13 +351,13 @@ async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
         }
         <ol class="flex flex-col">
             for (index, item) in items.into_iter().enumerate() {
-                let comment_count = board.comment_count(item.id);
+                let comment_count = item.comment_count;
                 let target = item.url.clone().unwrap_or_else(|| format!("/items/{}", item.id));
                 let delay_ms = index.min(8) * 40;
                 let already_voted = has_voted(cx, item.id);
 
                 signal item_id = item.id as f64 ;
-                signal score = f64::from(item.score) ;
+                signal score = item.score ;
                 signal voted = already_voted;
 
                 <li
@@ -385,13 +382,13 @@ async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
                     <div class="min-w-0">
                         <span class="mr-1 text-xs tabular-nums text-muted-foreground">(format!("{}.", index + 1))</span>
                         <a href=(target) class="font-medium hover:underline">(item.title.clone())</a>
-                        match item.domain() {
+                        match item.url.as_deref().map(domain_of) {
                             Some(domain) => <span class="ml-1 text-xs text-muted-foreground">"(" (domain) ")"</span>,
                             None => "",
                         }
                         <p class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                             avatar(name: item.author.clone())
-                            (item.author.clone()) " - " (crate::board::time_ago(item.created_at)) " - "
+                            (item.author.clone()) " - " (time_ago(item.published_at)) " - "
                             <a href=(format!("/items/{}", item.id)) class="hover:underline">(comment_count.to_string()) " comments"</a>
                         </p>
                     </div>
@@ -403,7 +400,7 @@ async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
 
 #[procedure]
 async fn upvote_item(cx: &Cx, item_id: f64) -> Result<f64> {
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let id = item_id as u64;
-    Ok(f64::from(upvote(cx, id)?))
+    #[expect(clippy::cast_possible_truncation)]
+    let id = item_id as i64;
+    upvote(cx, id).await
 }

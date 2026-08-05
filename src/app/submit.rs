@@ -1,17 +1,20 @@
+use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
     context::{Cx, app_context},
     router::{
         content::Form,
-        error::{SeeOther, see_other},
+        error::{RouterErrorExt, SeeOther, see_other},
         page, query_params, route,
     },
     view::{attributes, view},
 };
 
 use crate::{
-    board::{Board, MAX_AUTHOR, MAX_BODY, MAX_TITLE, MAX_URL, over_limit, sanitize_url},
+    auth::current_user,
+    content::{MAX_BODY, MAX_TITLE, MAX_URL, over_limit, sanitize_url},
     components::{button::button, input::input, label::label, textarea::textarea},
+    repo::articles,
 };
 
 #[query_params]
@@ -21,6 +24,7 @@ struct SubmitError {
 
 #[page]
 async fn submit_form(cx: &Cx) -> Result {
+    current_user(cx).await?.ok_or_redirect("/login")?;
     let error = query_params::<SubmitError>(cx).ok().and_then(|q| q.error.clone());
 
     view! {
@@ -33,6 +37,7 @@ async fn submit_form(cx: &Cx) -> Result {
             Some("empty_title") => <p class="mt-2 text-sm text-destructive">"Title can't be empty."</p>,
             Some("invalid_url") => <p class="mt-2 text-sm text-destructive">"URL must start with http:// or https://."</p>,
             Some("too_long") => <p class="mt-2 text-sm text-destructive">"One of those fields is too long."</p>,
+            Some("empty_body") => <p class="mt-2 text-sm text-destructive">"Add a URL or some text."</p>,
             _ => "",
         }
 
@@ -46,9 +51,6 @@ async fn submit_form(cx: &Cx) -> Result {
             label(attrs: attributes! { for="submit-body" }, "Text (optional, Markdown supported)")
             textarea(attrs: attributes! { id="submit-body" name="body" maxlength=(MAX_BODY.to_string()) placeholder="Only used when there is no URL." })
 
-            label(attrs: attributes! { for="submit-author" }, "Name")
-            input(attrs: attributes! { id="submit-author" name="author" maxlength=(MAX_AUTHOR.to_string()) placeholder="Anonymous" })
-
             <div>
                 button(attrs: attributes! { type="submit" }, "Submit")
             </div>
@@ -61,17 +63,20 @@ struct NewItem {
     title: String,
     url: Option<String>,
     body: Option<String>,
-    author: String,
 }
 
 #[route(POST)]
 async fn create_item(cx: &Cx, Form(form): Form<NewItem>) -> Result<SeeOther> {
-    if form.title.trim().is_empty() {
+    let Some(user) = current_user(cx).await? else {
+        return Ok(see_other("/login"));
+    };
+
+    let title = form.title.trim();
+    if title.is_empty() {
         return Ok(see_other("/submit?error=empty_title"));
     }
 
-    let too_long = over_limit(&form.title, MAX_TITLE)
-        || over_limit(&form.author, MAX_AUTHOR)
+    let too_long = over_limit(title, MAX_TITLE)
         || form.url.as_deref().is_some_and(|url| over_limit(url, MAX_URL))
         || form.body.as_deref().is_some_and(|body| over_limit(body, MAX_BODY));
     if too_long {
@@ -84,9 +89,13 @@ async fn create_item(cx: &Cx, Form(form): Form<NewItem>) -> Result<SeeOther> {
         parsed => parsed.flatten(),
     };
 
-    let board: &Board = app_context(cx);
     let body = form.body.filter(|value| !value.trim().is_empty());
-    let author = if form.author.trim().is_empty() { "Anonymous".to_owned() } else { form.author };
-    let id = board.submit_item(form.title, url, body, author);
+    // a post with neither a link nor text has nothing to show
+    if url.is_none() && body.is_none() {
+        return Ok(see_other("/submit?error=empty_body"));
+    }
+
+    let pool: &PgPool = app_context(cx);
+    let id = articles::create(pool, title, url.as_deref(), body.as_deref(), user.id).await?;
     Ok(see_other(&format!("/items/{id}?created=1")))
 }

@@ -1,7 +1,7 @@
 mod app;
 mod auth;
-mod board;
 mod components;
+mod content;
 mod db;
 mod rate_limit;
 mod repo;
@@ -13,7 +13,6 @@ use topcoat::{
     session::{RouterBuilderSessionExt, SessionConfig},
 };
 
-use board::Board;
 use rate_limit::RateLimiter;
 
 #[tokio::main]
@@ -37,7 +36,6 @@ async fn main() {
             "asset bundle not found; run `topcoat asset bundle` after building, or the \
              stylesheet and favicon will be missing",
         ))
-        .app_context(Board::seeded())
         .app_context(RateLimiter::new())
         .app_context(pool)
         .build();

@@ -1,3 +1,4 @@
+use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
     context::{Cx, app_context},
@@ -12,12 +13,13 @@ use topcoat::{
 
 use crate::{
     app::{VOTE_BUTTON, has_voted, upvote_item},
-    board::{Board, MAX_AUTHOR, MAX_BODY, Markdown, over_limit, render_comments, time_ago},
+    auth::current_user,
+    content::{MAX_BODY, Markdown, over_limit, render_comments, time_ago},
+    repo::{articles, comments},
     components::{
         avatar::avatar,
         badge::{BadgeVariant, badge},
         button::button,
-        input::input,
         label::label,
         textarea::textarea,
     },
@@ -26,7 +28,7 @@ use crate::{
 topcoat::icon::iconify::include!("feather");
 
 // overrides the id module's segment, so this serves /items/{item_id}
-path_param!(item_id: u64, error = not_found);
+path_param!(item_id: i64, error = not_found);
 
 #[query_params]
 struct ItemError {
@@ -37,18 +39,19 @@ struct ItemError {
 #[page]
 async fn item_detail(cx: &Cx) -> Result {
     let item_id = *path_param::<ItemId>(cx)?;
-    let board: &Board = app_context(cx);
-    let item = board.get_item(item_id).ok_or_not_found()?;
-    let comments = board.comments_for(item_id);
+    let pool: &PgPool = app_context(cx);
+    let item = articles::get(pool, item_id).await?.ok_or_not_found()?;
+    let comments = comments::for_article(pool, item_id).await?;
     let comment_count = comments.len();
     let already_voted = has_voted(cx, item_id);
+    let viewer = current_user(cx).await?;
     let query = query_params::<ItemError>(cx).ok();
     let error = query.as_ref().and_then(|q| q.error.clone());
     let just_created = query.as_ref().is_some_and(|q| q.created.is_some());
 
     view! {
         signal item_id = item_id as f64 ;
-        signal score = f64::from(item.score) ;
+        signal score = item.score ;
         signal voted = already_voted;
 
         if just_created {
@@ -77,7 +80,7 @@ async fn item_detail(cx: &Cx) -> Result {
                     avatar(name: item.author.clone())
                     "by " (item.author.clone())
                 </span>
-                <span>(time_ago(item.created_at))</span>
+                <span>(time_ago(item.published_at))</span>
                 for tag in item.tags.clone() {
                     badge(variant: BadgeVariant::Outline, (tag))
                 }
@@ -103,18 +106,22 @@ async fn item_detail(cx: &Cx) -> Result {
             }
 
             // posts top-level only; the renderer handles arbitrary nesting
-            <form method="post" class="mt-4 flex flex-col gap-2">
-                label(attrs: attributes! { for="comment-author" }, "Name")
-                input(attrs: attributes! { id="comment-author" name="author" maxlength=(MAX_AUTHOR.to_string()) placeholder="Anonymous" })
-                label(attrs: attributes! { for="comment-body" }, "Comment")
-                textarea(attrs: attributes! { id="comment-body" name="body" required=(true) maxlength=(MAX_BODY.to_string()) placeholder="Markdown supported." })
-                <div>
-                    button(attrs: attributes! { type="submit" }, "Post comment")
-                </div>
-            </form>
+            match viewer {
+                Some(_) => <form method="post" class="mt-4 flex flex-col gap-2">
+                    label(attrs: attributes! { for="comment-body" }, "Comment")
+                    textarea(attrs: attributes! { id="comment-body" name="body" required=(true) maxlength=(MAX_BODY.to_string()) placeholder="Markdown supported." })
+                    <div>
+                        button(attrs: attributes! { type="submit" }, "Post comment")
+                    </div>
+                </form>,
+                None => <p class="mt-4 text-sm text-muted-foreground">
+                    <a href="/login" class="underline underline-offset-2">"Sign in"</a>
+                    " to join the discussion."
+                </p>,
+            }
 
             <div class="mt-6">
-                (render_comments(cx, &comments, None, 0).await?)
+                (render_comments(cx, &comments, None).await?)
             </div>
         </section>
     }
@@ -122,23 +129,24 @@ async fn item_detail(cx: &Cx) -> Result {
 
 #[derive(serde::Deserialize)]
 struct NewComment {
-    author: String,
     body: String,
 }
 
 #[route(POST)]
 async fn add_comment(cx: &Cx, Form(form): Form<NewComment>) -> Result<SeeOther> {
     let item_id = *path_param::<ItemId>(cx)?;
+    let Some(user) = current_user(cx).await? else {
+        return Ok(see_other("/login"));
+    };
 
     if form.body.trim().is_empty() {
         return Ok(see_other(&format!("/items/{item_id}?error=empty_comment#comments")));
     }
-    if over_limit(&form.body, MAX_BODY) || over_limit(&form.author, MAX_AUTHOR) {
+    if over_limit(&form.body, MAX_BODY) {
         return Ok(see_other(&format!("/items/{item_id}?error=too_long#comments")));
     }
 
-    let board: &Board = app_context(cx);
-    let author = if form.author.trim().is_empty() { "Anonymous".to_owned() } else { form.author };
-    board.submit_comment(item_id, None, author, form.body);
+    let pool: &PgPool = app_context(cx);
+    comments::create(pool, item_id, user.id, None, form.body.trim()).await?;
     Ok(see_other(&format!("/items/{item_id}#comments")))
 }
