@@ -19,3 +19,15 @@ services:
     envVars:
       - key: HOST
         value: 0.0.0.0
+
+      # sqlx validates queries against a live database at compile time. the
+      # builder has no database access, so it reads the committed .sqlx cache
+      # instead. re-run `cargo sqlx prepare` whenever a query changes.
+      - key: SQLX_OFFLINE
+        value: "true"
+
+      # set in the dashboard, never here. use neon's DIRECT endpoint: the
+      # -pooler host is pgbouncer in transaction mode and does not support
+      # prepared statements, which sqlx relies on.
+      - key: DATABASE_URL
+        sync: false

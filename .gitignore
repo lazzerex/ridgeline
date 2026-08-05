@@ -3,3 +3,6 @@
 # local server logs from scripts/smoke.ps1 and manual runs
 out.log
 err.log
+
+# holds the database connection string; never commit
+.env

@@ -16,6 +16,9 @@ topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "84214ca9e67e
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 serde = { version = "1", features = ["derive"] }
 ammonia = "4"
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "time", "migrate"] }
+dotenvy = "0.15.7"
+time = { version = "0.3.55", default-features = false }
 
 [build-dependencies]
 # spelled out separately because default-features = false cannot be shared with [dependencies]

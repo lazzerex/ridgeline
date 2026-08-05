@@ -1,7 +1,9 @@
 mod app;
 mod board;
 mod components;
+mod db;
 mod rate_limit;
+mod repo;
 
 use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
@@ -14,6 +16,17 @@ use rate_limit::RateLimiter;
 
 #[tokio::main]
 async fn main() {
+    // reads .env in development; in production the platform sets the real env
+    let _ = dotenvy::dotenv();
+
+    let pool = db::connect()
+        .await
+        .expect("could not reach the database; check DATABASE_URL");
+    sqlx::migrate!()
+        .run(&pool)
+        .await
+        .expect("database migrations failed");
+
     let router = app::router()
         .discover()
         .cookies()
@@ -23,6 +36,7 @@ async fn main() {
         ))
         .app_context(Board::seeded())
         .app_context(RateLimiter::new())
+        .app_context(pool)
         .build();
 
     topcoat::start(router)
