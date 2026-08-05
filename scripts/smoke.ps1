@@ -59,15 +59,18 @@ $csrf = curl.exe -s -o NUL -w "%{http_code}" -X POST "$BaseUrl/submit" -H "Origi
 if ($csrf -eq "403") { "  PASS  cross-origin POST rejected" } else { "  FAIL  cross-origin POST got $csrf, expected 403"; $failed++ }
 
 # validation only runs past the auth guard, so these need a real session.
-# each section uses its own forwarded-for so one bucket cannot starve another.
+# a fresh address per run, because every run spends writes from this bucket and
+# a drained one would 429 the registration and leave the rest without a session.
 $jar = Join-Path $env:TEMP "ridgeline-smoke-jar.txt"
 if (Test-Path $jar) { Remove-Item $jar -Force }
 $who = "smoke$(Get-Random -Maximum 99999999)"
-$asUser = @("-b", $jar, "-c", $jar, "-H", "X-Forwarded-For: 198.51.100.2")
-curl.exe -s -o NUL -c $jar @origin -H "X-Forwarded-For: 198.51.100.2" -X POST "$BaseUrl/register" -d "username=$who&email=$who@example.invalid&password=a-long-enough-password"
+$userIp = "198.51.100.$(Get-Random -Minimum 2 -Maximum 250)"
+$asUser = @("-b", $jar, "-c", $jar, "-H", "X-Forwarded-For: $userIp")
+$registered = curl.exe -s -o NUL -w "%{http_code}" -c $jar @origin -H "X-Forwarded-For: $userIp" -X POST "$BaseUrl/register" -d "username=$who&email=$who@example.invalid&password=a-long-enough-password"
+if ($registered -eq "429") { "  FAIL  registration was rate limited; rerun in a minute"; $failed++ }
 
 $signedIn = (curl.exe -s -b $jar "$BaseUrl/submit") -join "`n"
-if ($signedIn -match "Share a link") { "  PASS  signed-in visitor reaches /submit" } else { "  FAIL  session did not reach /submit"; $failed++ }
+if ($signedIn -match "Share a link") { "  PASS  signed-in visitor reaches /submit" } else { "  FAIL  session did not reach /submit (register returned $registered)"; $failed++ }
 
 $badUrl = curl.exe -s -o NUL -w "%{redirect_url}" -X POST "$BaseUrl/submit" @origin @asUser -d "title=t&url=javascript:alert(1)"
 if ($badUrl -like "*error=invalid_url*") { "  PASS  javascript: URL rejected" } else { "  FAIL  javascript: URL not rejected ($badUrl)"; $failed++ }
@@ -76,9 +79,12 @@ $long = "x" * 400
 $tooLong = curl.exe -s -o NUL -w "%{redirect_url}" -X POST "$BaseUrl/submit" @origin @asUser -d "title=$long&body=x"
 if ($tooLong -like "*error=too_long*") { "  PASS  over-length title rejected" } else { "  FAIL  over-length title not rejected ($tooLong)"; $failed++ }
 
+# a fresh address per run: a bucket left partly drained by an earlier run can
+# refill mid-burst and never reach the limit
+$burstIp = "203.0.113.$(Get-Random -Minimum 2 -Maximum 250)"
 $limited = $false
-for ($i = 0; $i -lt 14; $i++) {
-    $code = curl.exe -s -o NUL -w "%{http_code}" -X POST "$BaseUrl/submit" @origin -b $jar -H "X-Forwarded-For: 203.0.113.99" -d "title=burst$i&body=x"
+for ($i = 0; $i -lt 20; $i++) {
+    $code = curl.exe -s -o NUL -w "%{http_code}" -X POST "$BaseUrl/submit" @origin -b $jar -H "X-Forwarded-For: $burstIp" -d "title=burst$i&body=x"
     if ($code -eq "429") { $limited = $true; break }
 }
 if ($limited) { "  PASS  rate limit returns 429 on burst" } else { "  FAIL  rate limit never triggered"; $failed++ }

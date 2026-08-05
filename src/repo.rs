@@ -2,6 +2,9 @@ pub mod articles;
 pub mod comments;
 pub mod users;
 
+#[cfg(test)]
+mod tests;
+
 use sqlx::postgres::PgPool;
 
 /// Shallow liveness probe: proves the pool can still reach the database.

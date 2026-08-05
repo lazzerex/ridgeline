@@ -1,7 +1,7 @@
-use sqlx::postgres::PgPool;
+use sqlx::{FromRow, postgres::PgPool};
 use time::OffsetDateTime;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, FromRow)]
 pub struct Article {
     pub id: i64,
     pub title: String,
@@ -15,47 +15,41 @@ pub struct Article {
 }
 
 // author is the submitter's username, falling back to the feed name for
-// aggregated rows and a placeholder when neither survives a deletion
+// aggregated rows and a placeholder when neither survives a deletion.
+// both queries are written out rather than composed: sqlx only accepts literal
+// sql, which is what keeps a bound value from ever becoming part of the query.
 pub async fn list(
     pool: &PgPool,
     tag: Option<&str>,
     search: Option<&str>,
 ) -> Result<Vec<Article>, sqlx::Error> {
-    sqlx::query_as!(
-        Article,
-        r#"
-        select a.id, a.title, a.url, a.body, a.tags as "tags!", a.score,
-               a.comment_count, a.published_at,
-               coalesce(u.username::text, s.name, 'unknown') as "author!"
-        from articles a
-        left join users u on u.id = a.submitted_by
-        left join sources s on s.id = a.source_id
-        where a.status = 'published'
-          and ($1::text is null or $1 = any(a.tags))
-          and ($2::text is null or a.search_vector @@ websearch_to_tsquery('english', $2))
-        order by a.score desc, a.id desc
-        "#,
-        tag,
-        search,
+    sqlx::query_as::<_, Article>(
+        "select a.id, a.title, a.url, a.body, a.tags, a.score, a.comment_count, a.published_at,
+                coalesce(u.username::text, s.name, 'unknown') as author
+         from articles a
+         left join users u on u.id = a.submitted_by
+         left join sources s on s.id = a.source_id
+         where a.status = 'published'
+           and ($1::text is null or $1 = any(a.tags))
+           and ($2::text is null or a.search_vector @@ websearch_to_tsquery('english', $2))
+         order by a.score desc, a.id desc",
     )
+    .bind(tag)
+    .bind(search)
     .fetch_all(pool)
     .await
 }
 
 pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Article>, sqlx::Error> {
-    sqlx::query_as!(
-        Article,
-        r#"
-        select a.id, a.title, a.url, a.body, a.tags as "tags!", a.score,
-               a.comment_count, a.published_at,
-               coalesce(u.username::text, s.name, 'unknown') as "author!"
-        from articles a
-        left join users u on u.id = a.submitted_by
-        left join sources s on s.id = a.source_id
-        where a.id = $1 and a.status = 'published'
-        "#,
-        id,
+    sqlx::query_as::<_, Article>(
+        "select a.id, a.title, a.url, a.body, a.tags, a.score, a.comment_count, a.published_at,
+                coalesce(u.username::text, s.name, 'unknown') as author
+         from articles a
+         left join users u on u.id = a.submitted_by
+         left join sources s on s.id = a.source_id
+         where a.status = 'published' and a.id = $1",
     )
+    .bind(id)
     .fetch_optional(pool)
     .await
 }
@@ -73,68 +67,53 @@ pub async fn create(
         Vec::new()
     };
 
-    let row = sqlx::query!(
-        r#"
-        insert into articles (title, slug, url, canonical_url, body, submitted_by, tags, score, vote_count)
-        values ($1, $2, $3, $3, $4, $5, $6, 1, 1)
-        returning id
-        "#,
-        title,
-        slug(title),
-        url,
-        body,
-        submitted_by,
-        &tags,
+    sqlx::query_scalar::<_, i64>(
+        "insert into articles
+             (title, slug, url, canonical_url, body, submitted_by, tags, score, vote_count)
+         values ($1, $2, $3, $3, $4, $5, $6, 1, 1)
+         returning id",
     )
+    .bind(title)
+    .bind(slug(title))
+    .bind(url)
+    .bind(body)
+    .bind(submitted_by)
+    .bind(&tags)
     .fetch_one(pool)
-    .await?;
-
-    Ok(row.id)
+    .await
 }
 
 /// Stopgap until 1.5 makes `votes` the source of truth: the cookie store still
 /// decides who may vote, this only moves the counter into the database.
 pub async fn increment_score(pool: &PgPool, id: i64) -> Result<f64, sqlx::Error> {
-    let row = sqlx::query!(
-        r#"
-        update articles set score = score + 1, vote_count = vote_count + 1
-        where id = $1 and status = 'published'
-        returning score
-        "#,
-        id,
+    let score = sqlx::query_scalar::<_, f64>(
+        "update articles set score = score + 1, vote_count = vote_count + 1
+         where id = $1 and status = 'published'
+         returning score",
     )
+    .bind(id)
     .fetch_optional(pool)
     .await?;
 
-    Ok(row.map_or(0.0, |row| row.score))
+    Ok(score.unwrap_or(0.0))
 }
 
 pub async fn tags(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
-    let rows = sqlx::query!(
-        r#"
-        select distinct unnest(tags) as "tag!"
-        from articles where status = 'published'
-        order by 1
-        "#
+    sqlx::query_scalar::<_, String>(
+        "select distinct unnest(tags) from articles where status = 'published' order by 1",
     )
     .fetch_all(pool)
-    .await?;
-
-    Ok(rows.into_iter().map(|row| row.tag).collect())
+    .await
 }
 
 pub async fn totals(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
-    let row = sqlx::query!(
-        r#"
-        select
-            (select count(*) from articles where status = 'published') as "articles!",
-            (select count(*) from comments) as "comments!"
-        "#
+    sqlx::query_as::<_, (i64, i64)>(
+        "select
+             (select count(*) from articles where status = 'published'),
+             (select count(*) from comments)",
     )
     .fetch_one(pool)
-    .await?;
-
-    Ok((row.articles, row.comments))
+    .await
 }
 
 /// Slugs only need to be unique and readable; the id in the URL is what

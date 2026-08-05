@@ -1,7 +1,7 @@
-use sqlx::postgres::PgPool;
+use sqlx::{FromRow, postgres::PgPool};
 use time::OffsetDateTime;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, FromRow)]
 pub struct User {
     pub id: i64,
     pub username: String,
@@ -36,24 +36,26 @@ pub async fn create(
     email: &str,
     password_hash: &str,
 ) -> Result<User, CreateError> {
-    let row = sqlx::query!(
-        r#"
-        insert into users (username, email, password_hash)
-        values ($1::text::citext, $2::text::citext, $3)
-        returning id, username::text as "username!", role
-        "#,
-        username,
-        email,
-        password_hash,
+    let user = sqlx::query_as::<_, User>(
+        "insert into users (username, email, password_hash)
+         values ($1::text::citext, $2::text::citext, $3)
+         returning id, username::text as username, role",
     )
+    .bind(username)
+    .bind(email)
+    .bind(password_hash)
     .fetch_one(pool)
     .await?;
 
-    Ok(User {
-        id: row.id,
-        username: row.username,
-        role: row.role,
-    })
+    Ok(user)
+}
+
+#[derive(FromRow)]
+struct LoginRow {
+    id: i64,
+    username: String,
+    role: String,
+    password_hash: String,
 }
 
 /// Returns the stored hash alongside the user so the caller can verify a
@@ -62,14 +64,12 @@ pub async fn find_for_login(
     pool: &PgPool,
     identifier: &str,
 ) -> Result<Option<(User, String)>, sqlx::Error> {
-    let row = sqlx::query!(
-        r#"
-        select id, username::text as "username!", role, password_hash
-        from users
-        where username = $1::text::citext or email = $1::text::citext
-        "#,
-        identifier,
+    let row = sqlx::query_as::<_, LoginRow>(
+        "select id, username::text as username, role, password_hash
+         from users
+         where username = $1::text::citext or email = $1::text::citext",
     )
+    .bind(identifier)
     .fetch_optional(pool)
     .await?;
 
@@ -91,14 +91,12 @@ pub async fn insert_session(
     user_id: i64,
     expires_at: OffsetDateTime,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)",
-        token_hash,
-        user_id,
-        expires_at,
-    )
-    .execute(pool)
-    .await?;
+    sqlx::query("insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)")
+        .bind(token_hash)
+        .bind(user_id)
+        .bind(expires_at)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -108,27 +106,20 @@ pub async fn find_by_session(
     pool: &PgPool,
     token_hash: &[u8],
 ) -> Result<Option<User>, sqlx::Error> {
-    let row = sqlx::query!(
-        r#"
-        select u.id, u.username::text as "username!", u.role
-        from sessions s
-        join users u on u.id = s.user_id
-        where s.token_hash = $1 and s.expires_at > now()
-        "#,
-        token_hash,
+    sqlx::query_as::<_, User>(
+        "select u.id, u.username::text as username, u.role
+         from sessions s
+         join users u on u.id = s.user_id
+         where s.token_hash = $1 and s.expires_at > now()",
     )
+    .bind(token_hash)
     .fetch_optional(pool)
-    .await?;
-
-    Ok(row.map(|row| User {
-        id: row.id,
-        username: row.username,
-        role: row.role,
-    }))
+    .await
 }
 
 pub async fn delete_session(pool: &PgPool, token_hash: &[u8]) -> Result<(), sqlx::Error> {
-    sqlx::query!("delete from sessions where token_hash = $1", token_hash)
+    sqlx::query("delete from sessions where token_hash = $1")
+        .bind(token_hash)
         .execute(pool)
         .await?;
     Ok(())
