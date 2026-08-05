@@ -9,7 +9,7 @@ const WINDOW: Duration = Duration::from_secs(60);
 const IDLE_TTL: Duration = Duration::from_secs(600);
 const MAX_TRACKED: usize = 10_000;
 
-/// token bucket per client, held as `app_context`
+/// token bucket per client
 pub struct RateLimiter {
     buckets: Mutex<HashMap<String, Bucket>>,
 }
@@ -57,11 +57,8 @@ impl RateLimiter {
     }
 }
 
-/// Identifies the caller from `X-Forwarded-For`.
-///
-/// Takes the rightmost entry: a reverse proxy appends the address it actually
-/// saw, so that entry is the only one it vouches for. The leftmost entry is
-/// whatever the client sent and can be rotated freely to defeat the limit.
+/// rightmost x-forwarded-for entry: the only one the proxy vouches for.
+/// the leftmost is client-controlled and can be rotated to defeat the limit.
 pub fn client_key(forwarded_for: Option<&str>) -> &str {
     forwarded_for
         .and_then(|value| value.rsplit(',').next())

@@ -58,9 +58,8 @@ pub(crate) const VOTE_BUTTON: &str = "text-muted-foreground enabled:hover:text-f
     transition-[color,background-color,transform] duration-150 \
     data-[voted=true]:text-primary data-[voted=true]:animate-vote-pop";
 
-/// The application jar. `CookieStore::commit` writes with no `Path`, so a
-/// cookie set inside a `#[procedure]` would otherwise scope itself to
-/// `/_topcoat/procedures/...` and never be sent back to a page.
+/// CookieStore::commit writes with no Path, so a cookie set in a procedure
+/// would scope itself to /_topcoat/procedures/... and never come back
 fn jar(cx: &Cx) -> impl Cookies {
     cookies(cx)
         .default_path("/")
@@ -123,7 +122,6 @@ async fn toggle_theme(cx: &Cx) -> Result<String> {
 async fn request_layer(cx: &mut CxBuilder, body: Body, next: Next<'_>) -> Result<Response> {
     let start = std::time::Instant::now();
 
-    // reads are cheap and cacheable; only writes are worth limiting
     if !matches!(*method(cx), Method::GET | Method::HEAD | Method::OPTIONS) {
         let limiter: &RateLimiter = app_context(cx);
         let forwarded = headers(cx)
@@ -182,7 +180,6 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                 signal dark_signal = dark ;
                 signal progress = 0.0;
 
-                // theme wrapper carries only the dark class, so the shell's classes stay static
                 <div :class=$(if dark_signal.get() { "dark" } else { "" })>
                 <div
                     class="flex min-h-screen flex-col bg-background font-sans text-foreground antialiased transition-colors duration-300"

@@ -14,10 +14,8 @@ pub struct Article {
     pub published_at: OffsetDateTime,
 }
 
-// author is the submitter's username, falling back to the feed name for
-// aggregated rows and a placeholder when neither survives a deletion.
-// both queries are written out rather than composed: sqlx only accepts literal
-// sql, which is what keeps a bound value from ever becoming part of the query.
+// written out rather than composed: sqlx only accepts literal sql, which is
+// what keeps a bound value from becoming part of the query
 pub async fn list(
     pool: &PgPool,
     tag: Option<&str>,
@@ -83,8 +81,7 @@ pub async fn create(
     .await
 }
 
-/// Stopgap until 1.5 makes `votes` the source of truth: the cookie store still
-/// decides who may vote, this only moves the counter into the database.
+/// stopgap: the cookie store still decides who may vote
 pub async fn increment_score(pool: &PgPool, id: i64) -> Result<f64, sqlx::Error> {
     let score = sqlx::query_scalar::<_, f64>(
         "update articles set score = score + 1, vote_count = vote_count + 1
@@ -116,8 +113,7 @@ pub async fn totals(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
     .await
 }
 
-/// Slugs only need to be unique and readable; the id in the URL is what
-/// actually resolves the row, so a timestamp suffix is enough to avoid clashes.
+/// the id resolves the row, so the slug only needs to be readable and unique
 fn slug(title: &str) -> String {
     let stem: String = title
         .chars()

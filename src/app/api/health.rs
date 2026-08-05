@@ -7,8 +7,7 @@ use topcoat::{
 
 use crate::repo;
 
-// public and unauthenticated, so it stays a shallow round trip: enough to prove
-// the pool can reach the database, cheap enough to be polled on a schedule
+// shallow on purpose: public, unauthenticated, and polled on a schedule
 #[route(GET)]
 async fn health(cx: &Cx) -> Result<&'static str> {
     let pool: &PgPool = app_context(cx);

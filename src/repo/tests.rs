@@ -1,11 +1,5 @@
-//! Runs every repository query against a real database.
-//!
-//! Queries are checked at runtime rather than at compile time, so these are
-//! what catch a renamed column, a wrong bind type, or a nullability mistake.
-//! Without them nothing verifies the SQL until a page 500s.
-//!
-//! Needs `DATABASE_URL`, and skips with a notice when it is absent so a
-//! checkout without database access still runs the rest of the suite.
+//! Queries are checked at runtime, so these are what catch a renamed column or
+//! a wrong bind type. Skips when DATABASE_URL is absent.
 
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use time::{Duration, OffsetDateTime};
@@ -30,7 +24,7 @@ macro_rules! pool_or_skip {
     };
 }
 
-/// Unique per test so repeated runs cannot collide on the unique indexes.
+/// unique per test, so repeated runs cannot collide on the unique indexes
 fn tag_for(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNTER: AtomicU32 = AtomicU32::new(0);

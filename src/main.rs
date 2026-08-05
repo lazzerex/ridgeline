@@ -17,7 +17,6 @@ use rate_limit::RateLimiter;
 
 #[tokio::main]
 async fn main() {
-    // reads .env in development; in production the platform sets the real env
     let _ = dotenvy::dotenv();
 
     let pool = db::connect()

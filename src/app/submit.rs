@@ -90,7 +90,6 @@ async fn create_item(cx: &Cx, Form(form): Form<NewItem>) -> Result<SeeOther> {
     };
 
     let body = form.body.filter(|value| !value.trim().is_empty());
-    // a post with neither a link nor text has nothing to show
     if url.is_none() && body.is_none() {
         return Ok(see_other("/submit?error=empty_body"));
     }

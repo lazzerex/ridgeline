@@ -33,11 +33,32 @@ const send = (method, params = {}) => {
 };
 const evaluate = async (e) =>
   (await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true })).result.value;
-const goto = async (url) => { await send("Page.navigate", { url }); await sleep(1200); };
+/// polls instead of sleeping: every page makes several round trips to the
+/// database before it renders, so a fixed wait is a coin toss
+const waitForRender = async () => {
+  for (let i = 0; i < 100; i++) {
+    const ready = await evaluate(
+      "document.readyState === 'complete' && !!document.querySelector('header nav')",
+    ).catch(() => false);
+    if (ready) return true;
+    await sleep(100);
+  }
+  return false;
+};
+const goto = async (url) => { await send("Page.navigate", { url }); await waitForRender(); };
+const submitForm = async () => {
+  await evaluate("document.querySelector('form').submit()");
+  await waitForRender();
+};
 
 const { targetId } = await send("Target.createTarget", { url: "about:blank" });
 ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
 await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable");
+// own rate-limit bucket: without a forwarded-for every local client shares one,
+// and a suite run just before this one would leave nothing to register with
+await send("Network.setExtraHTTPHeaders", {
+  headers: { "X-Forwarded-For": `198.51.100.${2 + Math.floor(Math.random() * 200)}` },
+});
 
 const user = `probe${Date.now().toString().slice(-8)}`;
 const pass = "a-long-enough-password";
@@ -61,9 +82,12 @@ await evaluate(`(() => {
   set('#register-password', ${JSON.stringify(pass)});
   document.querySelector('form').submit();
 })()`);
-await sleep(2500);
+await waitForRender();
 
-const headerAfterRegister = await evaluate("document.querySelector('header nav').textContent");
+const nav = async () =>
+  (await evaluate("document.querySelector('header nav')?.textContent ?? '<no header: not a rendered page>'")) ?? "<eval failed>";
+
+const headerAfterRegister = await nav();
 check("registering signs the user in", headerAfterRegister.includes(user), headerAfterRegister.trim());
 
 const cookies = await send("Network.getCookies", { urls: [BASE] });
@@ -75,11 +99,11 @@ if (sessionCookie) {
 }
 
 await goto(`${BASE}/`);
-check("session survives navigation", (await evaluate("document.querySelector('header nav').textContent")).includes(user));
+check("session survives navigation", (await nav()).includes(user));
 
 await evaluate("document.querySelector('form[action=\"/logout\"]').submit()");
-await sleep(2000);
-const afterLogout = await evaluate("document.querySelector('header nav').textContent");
+await waitForRender();
+const afterLogout = await nav();
 check("logout clears the session", afterLogout.includes("Sign in") && !afterLogout.includes(user), afterLogout.trim());
 
 await goto(`${BASE}/login`);
@@ -93,11 +117,11 @@ await evaluate(`(() => {
   set('#login-password', ${JSON.stringify(pass)});
   document.querySelector('form').submit();
 })()`);
-await sleep(2500);
-check("login with correct password works", (await evaluate("document.querySelector('header nav').textContent")).includes(user));
+await waitForRender();
+check("login with correct password works", (await nav()).includes(user));
 
 await evaluate("document.querySelector('form[action=\"/logout\"]').submit()");
-await sleep(2000);
+await waitForRender();
 await goto(`${BASE}/login`);
 await evaluate(`(() => {
   const set = (sel, v) => {
@@ -109,7 +133,7 @@ await evaluate(`(() => {
   set('#login-password', 'definitely-the-wrong-one');
   document.querySelector('form').submit();
 })()`);
-await sleep(2500);
+await waitForRender();
 const wrongUrl = await evaluate("location.search");
 check("wrong password is rejected", wrongUrl.includes("error=invalid"), wrongUrl);
 

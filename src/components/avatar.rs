@@ -6,10 +6,6 @@ use topcoat::{
 
 use crate::content::avatar_color;
 
-/// Author initial on a hue derived from the name.
-///
-/// The background is an inline style because the hue is computed at runtime and
-/// tailwind only emits classes it can see in the source at build time.
 #[component]
 pub async fn avatar(name: String, #[default] mut attrs: Attributes) -> Result {
     let initial = name

@@ -24,8 +24,7 @@ pub async fn for_article(pool: &PgPool, article_id: i64) -> Result<Vec<Comment>,
     .await
 }
 
-/// Keeps `articles.comment_count` correct in the same transaction as the
-/// insert, so the front page never has to count rows per article.
+/// bumps comment_count in the same transaction, so the list never counts rows
 pub async fn create(
     pool: &PgPool,
     article_id: i64,

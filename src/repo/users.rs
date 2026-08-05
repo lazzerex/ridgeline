@@ -14,8 +14,7 @@ impl User {
     }
 }
 
-/// Distinguishes a taken username or email from a real failure, so the caller
-/// can show a form error instead of a 500.
+/// separates a taken name from a real failure, so the caller can show a form error
 pub enum CreateError {
     Taken,
     Database(sqlx::Error),
@@ -58,8 +57,6 @@ struct LoginRow {
     password_hash: String,
 }
 
-/// Returns the stored hash alongside the user so the caller can verify a
-/// password without a second query.
 pub async fn find_for_login(
     pool: &PgPool,
     identifier: &str,
@@ -100,8 +97,7 @@ pub async fn insert_session(
     Ok(())
 }
 
-/// An expired record is treated as absent, so a stale token cannot authenticate
-/// even if the row survives.
+/// an expired row is treated as absent, so a stale token cannot authenticate
 pub async fn find_by_session(
     pool: &PgPool,
     token_hash: &[u8],

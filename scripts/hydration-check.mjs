@@ -142,6 +142,12 @@ async function main() {
     session.sessionId = sessionId;
     await session.send("Page.enable");
     await session.send("Runtime.enable");
+    await session.send("Network.enable");
+    // own rate-limit bucket: upvotes are POSTs, and without a forwarded-for
+    // every local client shares one bucket with the other suites
+    await session.send("Network.setExtraHTTPHeaders", {
+      headers: { "X-Forwarded-For": `198.51.100.${2 + Math.floor(Math.random() * 200)}` },
+    });
 
     console.log("Hydration and interactivity");
 

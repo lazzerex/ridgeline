@@ -32,8 +32,7 @@ async fn login_form(cx: &Cx) -> Result {
         </p>
 
         match error.as_deref() {
-            // one message for both causes: naming which half was wrong tells an
-            // attacker which usernames exist
+            // one message for both causes: naming which half failed enumerates accounts
             Some("invalid") => <p class="mt-4 text-sm text-destructive">"Incorrect username or password."</p>,
             _ => "",
         }
@@ -68,8 +67,7 @@ async fn authenticate(cx: &Cx, Form(form): Form<Credentials>) -> Result<SeeOther
     let pool: &PgPool = app_context(cx);
     let found = users::find_for_login(pool, form.identifier.trim()).await?;
 
-    // verify even when no user matched, so a missing account and a wrong
-    // password take comparable time
+    // verify even with no match, so timing does not reveal whether the account exists
     let (user, stored) = match found {
         Some(pair) => pair,
         None => {
@@ -86,7 +84,6 @@ async fn authenticate(cx: &Cx, Form(form): Form<Credentials>) -> Result<SeeOther
     Ok(see_other("/"))
 }
 
-/// A real argon2 hash, so the no-such-user path does the same work as a failed
-/// password check instead of returning immediately.
+/// a real hash, so the no-such-user path does the same work as a failed check
 const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHR2YWx1ZQ$\
     XmZ2M2NPZDVtYlpVZWJhSjhqWDVLbUxwUXN0V3ZOeQ";

@@ -31,10 +31,7 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
         .is_ok()
 }
 
-/// The user the request's session token authenticates, if any.
-///
-/// Not memoized: `#[memoize]` requires a sync function, and this has to await
-/// the database. Pages that need it more than once should bind it to a local.
+/// not memoized: memoize needs a sync fn and this awaits the database
 pub async fn current_user(cx: &Cx) -> Result<Option<User>> {
     let Some(hash) = session::token_hash(cx).await? else {
         return Ok(None);
@@ -43,8 +40,7 @@ pub async fn current_user(cx: &Cx) -> Result<Option<User>> {
     Ok(users::find_by_session(pool, hash.as_slice()).await?)
 }
 
-/// Issues a fresh token and records it. `session::start` never reuses a
-/// presented token, which is what closes session fixation.
+/// start never reuses a presented token, which is what closes session fixation
 pub async fn log_in(cx: &Cx, user_id: i64) -> Result<()> {
     let started = session::start(cx).await?;
     let pool: &PgPool = app_context(cx);
