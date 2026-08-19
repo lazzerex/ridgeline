@@ -12,8 +12,8 @@ use topcoat::{
 
 use crate::{
     auth::current_user,
-    content::{MAX_BODY, MAX_TITLE, MAX_URL, over_limit, sanitize_url},
     components::{button::button, input::input, label::label, textarea::textarea},
+    content::{MAX_BODY, MAX_TITLE, MAX_URL, over_limit, sanitize_url},
     repo::articles,
 };
 
@@ -25,7 +25,9 @@ struct SubmitError {
 #[page]
 async fn submit_form(cx: &Cx) -> Result {
     current_user(cx).await?.ok_or_redirect("/login")?;
-    let error = query_params::<SubmitError>(cx).ok().and_then(|q| q.error.clone());
+    let error = query_params::<SubmitError>(cx)
+        .ok()
+        .and_then(|q| q.error.clone());
 
     view! {
         <h1 class="text-2xl font-bold tracking-tight">"Submit"</h1>
@@ -77,8 +79,14 @@ async fn create_item(cx: &Cx, Form(form): Form<NewItem>) -> Result<SeeOther> {
     }
 
     let too_long = over_limit(title, MAX_TITLE)
-        || form.url.as_deref().is_some_and(|url| over_limit(url, MAX_URL))
-        || form.body.as_deref().is_some_and(|body| over_limit(body, MAX_BODY));
+        || form
+            .url
+            .as_deref()
+            .is_some_and(|url| over_limit(url, MAX_URL))
+        || form
+            .body
+            .as_deref()
+            .is_some_and(|body| over_limit(body, MAX_BODY));
     if too_long {
         return Ok(see_other("/submit?error=too_long"));
     }

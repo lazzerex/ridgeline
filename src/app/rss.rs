@@ -30,7 +30,10 @@ async fn feed(cx: &Cx) -> Result<Rss> {
 
     let mut items_xml = String::new();
     for item in articles::list(pool, None, None, None, 20).await? {
-        let link = item.url.clone().unwrap_or_else(|| format!("{base}/items/{}", item.id));
+        let link = item
+            .url
+            .clone()
+            .unwrap_or_else(|| format!("{base}/items/{}", item.id));
         let guid = format!("{base}/items/{}", item.id);
         items_xml.push_str(&format!(
             "<item><title>{}</title><link>{}</link><guid isPermaLink=\"false\">{}</guid><description>{}</description></item>",
