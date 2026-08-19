@@ -2,8 +2,7 @@ use topcoat::{
     Result,
     context::{Cx, app_context},
     router::{
-        Body, header,
-        request::headers,
+        Body,
         response::{IntoResponse, Response},
         route,
     },
@@ -11,7 +10,7 @@ use topcoat::{
 
 use sqlx::postgres::PgPool;
 
-use crate::repo::articles;
+use crate::{config::BaseUrl, repo::articles};
 
 struct Rss(String);
 
@@ -27,13 +26,10 @@ impl IntoResponse for Rss {
 #[route(GET "/rss.xml")]
 async fn feed(cx: &Cx) -> Result<Rss> {
     let pool: &PgPool = app_context(cx);
-    let base = headers(cx)
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .map_or_else(|| "http://localhost:3000".to_owned(), |host| format!("http://{host}"));
+    let base = app_context::<BaseUrl>(cx).as_str();
 
     let mut items_xml = String::new();
-    for item in articles::list(pool, None, None).await?.into_iter().take(20) {
+    for item in articles::list(pool, None, None, None, 20).await? {
         let link = item.url.clone().unwrap_or_else(|| format!("{base}/items/{}", item.id));
         let guid = format!("{base}/items/{}", item.id);
         items_xml.push_str(&format!(
