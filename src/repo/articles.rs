@@ -25,8 +25,8 @@ impl Article {
     }
 }
 
-/// the position of one row in the ranked ordering, carried in the url so a
-/// page is bookmarkable and the browser's back button is the previous page
+/// a row's position in the ranked ordering, carried in the url so a page is
+/// bookmarkable and the back button is the previous page
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cursor {
     pub score: f64,
@@ -50,10 +50,8 @@ impl std::fmt::Display for Cursor {
 }
 
 // written out rather than composed: sqlx only accepts literal sql, which is
-// what keeps a bound value from becoming part of the query.
-//
-// the viewer's own vote arrives as a join rather than a query per row, so the
-// front page still costs one round trip however many items it renders
+// what keeps a bound value from becoming part of the query. the viewer's vote
+// is a join, not a query per row
 pub async fn list(
     pool: &PgPool,
     tag: Option<&str>,
@@ -61,8 +59,8 @@ pub async fn list(
     after: Option<Cursor>,
     limit: i64,
 ) -> Result<Vec<Article>, sqlx::Error> {
-    // the row comparison walks articles_ranked, which is (score desc, id desc)
-    // and total, so no row can be skipped or served twice within one ordering
+    // the row comparison walks articles_ranked, which is total, so no row can
+    // be skipped or served twice
     sqlx::query_as::<_, Article>(
         "select a.id, a.title, a.url, a.body, a.tags, a.score, a.comment_count, a.published_at,
                 coalesce(u.username::text, s.name, 'unknown') as author,
@@ -86,13 +84,9 @@ pub async fn list(
     .await
 }
 
-/// Ranked by relevance rather than by score, which is why this is its own
-/// query: sqlx takes literal SQL only, so an order clause cannot be swapped in.
-///
-/// Tags are matched separately from the text. `array_to_string` is stable
-/// rather than immutable, so tags cannot live in the generated `search_vector`;
-/// the array overlap below reads the GIN index on the column instead. A row
-/// that matches only on a tag ranks 0 and falls through to the score tiebreak.
+/// its own query because sqlx takes literal sql and the order clause differs.
+/// tags are matched separately: `array_to_string` is stable, not immutable, so
+/// they cannot join the generated `search_vector`. a tag-only match ranks 0.
 pub async fn search(
     pool: &PgPool,
     tag: Option<&str>,
@@ -158,8 +152,8 @@ pub async fn create(
         Vec::new()
     };
 
-    // the submitter's own upvote is a real row, not a score of 1 with nothing
-    // behind it, so unvoting it later subtracts from something that exists
+    // the submitter's upvote is a real row, so unvoting it has something to
+    // subtract from
     let mut tx = pool.begin().await?;
 
     let id = sqlx::query_scalar::<_, i64>(
@@ -209,7 +203,13 @@ pub async fn totals(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
 fn slug(title: &str) -> String {
     let stem: String = title
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .split('-')
         .filter(|part| !part.is_empty())
@@ -234,7 +234,10 @@ mod tests {
         for cursor in [
             Cursor { score: 7.0, id: 12 },
             Cursor { score: -3.5, id: 1 },
-            Cursor { score: 0.0, id: 9_000 },
+            Cursor {
+                score: 0.0,
+                id: 9_000,
+            },
         ] {
             assert_eq!(Cursor::parse(&cursor.to_string()), Some(cursor));
         }
