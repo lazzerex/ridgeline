@@ -4,7 +4,7 @@
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use time::{Duration, OffsetDateTime};
 
-use super::{articles, comments, users};
+use super::{articles, comments, users, votes};
 
 async fn pool() -> Option<PgPool> {
     let _ = dotenvy::dotenv();
@@ -62,19 +62,22 @@ async fn article_queries_round_trip() {
         .expect("set tag");
 
     // exercises both LEFT JOINs and the coalesced author column
-    let fetched = articles::get(&pool, id).await.expect("get").expect("row present");
+    let fetched = articles::get(&pool, id, None).await.expect("get").expect("row present");
     assert_eq!(fetched.id, id);
     assert!(!fetched.author.is_empty(), "author must never decode as null");
     assert_eq!(fetched.author, user.username);
+    assert_eq!(fetched.my_vote, 0, "an anonymous reader has no vote of their own");
 
-    let listed = articles::list(&pool, Some(&tag), None).await.expect("list by tag");
+    let listed = articles::list(&pool, Some(&tag), None, None, 10).await.expect("list by tag");
     assert_eq!(listed.len(), 1, "tag filter should match exactly this row");
 
-    let found = articles::list(&pool, None, Some("Integration")).await.expect("search");
+    let found = articles::search(&pool, None, "Integration", None, 10).await.expect("search");
     assert!(found.iter().any(|a| a.id == id), "full-text search should find it");
 
-    let after = articles::increment_score(&pool, id).await.expect("increment");
-    assert!(after > fetched.score, "{after} should exceed {}", fetched.score);
+    // tags cannot live in the generated search_vector, so they are matched
+    // separately and would go silently unsearchable if that predicate broke
+    let by_tag = articles::search(&pool, None, &tag, None, 10).await.expect("search by tag");
+    assert!(by_tag.iter().any(|a| a.id == id), "a tag must be searchable as a word");
 
     let (total_articles, total_comments) = articles::totals(&pool).await.expect("totals");
     assert!(total_articles > 0);
@@ -84,6 +87,108 @@ async fn article_queries_round_trip() {
 
     sqlx::query("delete from articles where id = $1").bind(id).execute(&pool).await.ok();
     drop_user(&pool, user.id).await;
+}
+
+#[tokio::test]
+async fn keyset_pages_neither_skip_nor_repeat_a_row() {
+    let pool = pool_or_skip!();
+    let user = seed_user(&pool, "pag").await;
+    let tag = tag_for("page");
+
+    // every row on the same score, so the id tail is what makes the order total
+    let mut created = Vec::new();
+    for title in ["Page one", "Page two", "Page three"] {
+        let id = articles::create(&pool, title, None, Some("body"), user.id)
+            .await
+            .expect("create article");
+        sqlx::query("update articles set tags = array[$1], score = 5 where id = $2")
+            .bind(&tag)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("set tag and score");
+        created.push(id);
+    }
+
+    let first = articles::list(&pool, Some(&tag), None, None, 2)
+        .await
+        .expect("first page");
+    assert_eq!(first.len(), 2, "the limit must bound the query");
+
+    let second = articles::list(&pool, Some(&tag), None, Some(first[1].cursor()), 2)
+        .await
+        .expect("second page");
+    assert_eq!(second.len(), 1);
+
+    let mut walked: Vec<i64> = first.iter().chain(&second).map(|item| item.id).collect();
+    walked.sort_unstable();
+    created.sort_unstable();
+    assert_eq!(walked, created, "the walk must cover every row exactly once");
+
+    let past_the_end = articles::list(&pool, Some(&tag), None, Some(second[0].cursor()), 2)
+        .await
+        .expect("past the end");
+    assert!(past_the_end.is_empty());
+
+    for id in created {
+        sqlx::query("delete from articles where id = $1").bind(id).execute(&pool).await.ok();
+    }
+    drop_user(&pool, user.id).await;
+}
+
+#[tokio::test]
+async fn a_second_vote_from_the_same_user_changes_nothing() {
+    let pool = pool_or_skip!();
+    let author = seed_user(&pool, "vau").await;
+    let voter = seed_user(&pool, "vtr").await;
+    let article = articles::create(&pool, "Vote host", None, Some("body"), author.id)
+        .await
+        .expect("create article");
+
+    // the submitter's own upvote is a row, so the article opens on 1
+    let opening = articles::get(&pool, article, Some(author.id))
+        .await
+        .expect("get")
+        .expect("present");
+    assert_eq!(opening.score, 1.0);
+    assert_eq!(opening.my_vote, 1, "the submitter's vote must read back as theirs");
+
+    let first = votes::cast(&pool, voter.id, article, 1).await.expect("vote").expect("live");
+    assert_eq!(first, 2.0);
+
+    // same direction again clears it rather than counting twice
+    let toggled = votes::cast(&pool, voter.id, article, 1).await.expect("vote").expect("live");
+    assert_eq!(toggled, 1.0);
+
+    let down = votes::cast(&pool, voter.id, article, -1).await.expect("vote").expect("live");
+    assert_eq!(down, 0.0);
+
+    let stored = articles::get(&pool, article, Some(voter.id))
+        .await
+        .expect("get")
+        .expect("present");
+    assert_eq!(stored.score, 0.0, "the stored score must match the rows behind it");
+    assert_eq!(stored.my_vote, -1);
+    assert_eq!(
+        articles::get(&pool, article, None).await.expect("get").expect("present").my_vote,
+        0,
+        "another visitor must not inherit this voter's state"
+    );
+
+    sqlx::query("delete from articles where id = $1").bind(article).execute(&pool).await.ok();
+    drop_user(&pool, voter.id).await;
+    drop_user(&pool, author.id).await;
+}
+
+#[tokio::test]
+async fn voting_on_a_missing_article_is_not_an_error() {
+    let pool = pool_or_skip!();
+    let voter = seed_user(&pool, "vmi").await;
+
+    let cast = votes::cast(&pool, voter.id, -1, 1).await.expect("no row is not a failure");
+    assert!(cast.is_none());
+
+    drop_user(&pool, voter.id).await;
 }
 
 #[tokio::test]
@@ -104,7 +209,7 @@ async fn comment_insert_keeps_the_count_in_step() {
     assert!(listed[0].parent_id.is_none());
     assert_eq!(listed[0].author, user.username);
 
-    let stored = articles::get(&pool, article).await.expect("get").expect("present");
+    let stored = articles::get(&pool, article, None).await.expect("get").expect("present");
     assert_eq!(stored.comment_count, 1, "the transaction must bump comment_count");
 
     sqlx::query("delete from articles where id = $1").bind(article).execute(&pool).await.ok();
@@ -184,3 +289,4 @@ async fn an_expired_session_does_not_authenticate() {
     users::delete_session(&pool, &token).await.ok();
     drop_user(&pool, user.id).await;
 }
+
