@@ -14,8 +14,6 @@ use topcoat::{
 use crate::{
     app::{VOTE_BUTTON, VOTE_DOWN_TINT, VOTE_UP_TINT, vote_item},
     auth::current_user,
-    content::{MAX_BODY, Markdown, over_limit, render_comments, time_ago},
-    repo::{articles, comments},
     components::{
         avatar::avatar,
         badge::{BadgeVariant, badge},
@@ -23,6 +21,8 @@ use crate::{
         label::label,
         textarea::textarea,
     },
+    content::{MAX_BODY, Markdown, over_limit, render_comments, time_ago},
+    repo::{articles, comments},
 };
 
 topcoat::icon::iconify::include!("feather");
@@ -161,10 +161,14 @@ async fn add_comment(cx: &Cx, Form(form): Form<NewComment>) -> Result<SeeOther> 
     };
 
     if form.body.trim().is_empty() {
-        return Ok(see_other(&format!("/items/{item_id}?error=empty_comment#comments")));
+        return Ok(see_other(&format!(
+            "/items/{item_id}?error=empty_comment#comments"
+        )));
     }
     if over_limit(&form.body, MAX_BODY) {
-        return Ok(see_other(&format!("/items/{item_id}?error=too_long#comments")));
+        return Ok(see_other(&format!(
+            "/items/{item_id}?error=too_long#comments"
+        )));
     }
 
     let pool: &PgPool = app_context(cx);
