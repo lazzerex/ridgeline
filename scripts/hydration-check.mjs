@@ -32,6 +32,7 @@ class Session {
     this.pending = new Map();
     this.sessionId = null;
     this.consoleErrors = [];
+    this.shardRequests = [];
 
     ws.addEventListener("message", ({ data }) => {
       const message = JSON.parse(data);
@@ -46,6 +47,9 @@ class Session {
         this.consoleErrors.push(
           exceptionDetails.exception?.description ?? exceptionDetails.text,
         );
+      }
+      if (message.method === "Network.requestWillBeSent") {
+        this.shardRequests.push(message.params.request.url);
       }
       if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") {
         this.consoleErrors.push(
@@ -172,27 +176,35 @@ async function main() {
       ? pass("theme toggle flips the dark class")
       : fail("theme toggle flips the dark class", `stayed ${themeBefore}`);
 
-    const scoreBefore = await session.evaluate(
-      "document.querySelector('ol li span.tabular-nums').textContent.trim()",
-    );
-    await session.evaluate("document.querySelector('ol li button[aria-label=\"Upvote\"]').click()");
-    await sleep(800);
-    const scoreAfter = await session.evaluate(
-      "document.querySelector('ol li span.tabular-nums').textContent.trim()",
-    );
-    scoreAfter !== scoreBefore
-      ? pass(`front-page upvote updates in place (${scoreBefore} -> ${scoreAfter})`)
-      : fail("front-page upvote updates in place", `stayed ${scoreBefore}`);
+    // this suite browses anonymously, so the vote cycle itself lives in
+    // scripts/auth-check.mjs, which has a session to vote with
+    const anonVote = await session.evaluate(`(() => {
+      const button = document.querySelector('ol li button[aria-label="Upvote"]');
+      const link = document.querySelector('ol li a[aria-label="Sign in to vote"]');
+      return !button && !!link && link.getAttribute('href') === '/login';
+    })()`);
+    anonVote
+      ? pass("anonymous front page offers a sign-in link in place of voting")
+      : fail("anonymous front page offers a sign-in link in place of voting");
 
+    // typed a character at a time, because the point of the debounce is that a
+    // burst of keystrokes costs one request rather than one request each
     const rowsBefore = await session.evaluate("document.querySelectorAll('ol li').length");
+    session.shardRequests.length = 0;
     await session.evaluate(`(() => {
       const input = document.querySelector('#item-search');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(input, 'tokio');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      for (const text of ['t', 'to', 'tok', 'toki', 'tokio']) {
+        setter.call(input, text);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
     })()`);
     await sleep(1200);
     const rowsAfter = await session.evaluate("document.querySelectorAll('ol li').length");
+    const refetches = session.shardRequests.filter((url) => url.includes("/_topcoat/shards")).length;
+    refetches === 1
+      ? pass("five keystrokes cost one shard request")
+      : fail("five keystrokes cost one shard request", `${refetches} requests`);
     rowsAfter < rowsBefore
       ? pass(`search shard refetches and narrows the list (${rowsBefore} -> ${rowsAfter})`)
       : fail("search shard refetches and narrows the list", `${rowsBefore} -> ${rowsAfter}`);
@@ -204,47 +216,14 @@ async function main() {
       fail("item detail loads with no console errors", session.consoleErrors.join(" | "));
     }
 
-    const detailBefore = await session.evaluate(
-      "document.querySelector('article button[aria-label=\"Upvote\"]').textContent.trim()",
-    );
-    await session.evaluate(
-      "document.querySelector('article button[aria-label=\"Upvote\"]').click()",
-    );
-    await sleep(800);
-    const detailAfter = await session.evaluate(
-      "document.querySelector('article button[aria-label=\"Upvote\"]').textContent.trim()",
-    );
-    detailAfter !== detailBefore
-      ? pass(`item-detail upvote updates in place (${detailBefore} -> ${detailAfter})`)
-      : fail("item-detail upvote updates in place", `stayed ${detailBefore}`);
-
-    // the voted style rides a data attribute plus a static tailwind variant, so
-    // it has to survive a reload from server-rendered html, not just hydration
-    const votedAttr = await session.evaluate(
-      "document.querySelector('article button[aria-label=\"Upvote\"]').getAttribute('data-voted')",
-    );
-    votedAttr === "true"
-      ? pass("voted state renders as data-voted=true after voting")
-      : fail("voted state renders as data-voted=true after voting", `got ${votedAttr}`);
-
-    await session.goto(`${BASE_URL}/items/1`);
-    const afterReload = await session.evaluate(
-      "document.querySelector('article button[aria-label=\"Upvote\"]').getAttribute('data-voted')",
-    );
-    const styled = await session.evaluate(`(() => {
+    const anonDetail = await session.evaluate(`(() => {
       const button = document.querySelector('article button[aria-label="Upvote"]');
-      return getComputedStyle(button).color;
+      const link = document.querySelector('article a[href="/login"]');
+      return !button && !!link && link.textContent.includes('points');
     })()`);
-    const muted = await session.evaluate(`(() => {
-      const link = document.querySelector('footer');
-      return getComputedStyle(link).color;
-    })()`);
-    afterReload === "true"
-      ? pass("voted state survives a reload (server-rendered)")
-      : fail("voted state survives a reload (server-rendered)", `got ${afterReload}`);
-    styled !== muted
-      ? pass(`voted button is visually distinct (${styled})`)
-      : fail("voted button is visually distinct", `same as muted: ${styled}`);
+    anonDetail
+      ? pass("anonymous item detail shows the score without a vote control")
+      : fail("anonymous item detail shows the score without a vote control");
 
     ws.close();
   } finally {
