@@ -5,13 +5,10 @@ use time::OffsetDateTime;
 pub struct User {
     pub id: i64,
     pub username: String,
+    // allow, not expect: the tests read it and the binary does not, so an
+    // expectation is unfulfilled either way. 2.8 reads it
+    #[allow(dead_code)]
     pub role: String,
-}
-
-impl User {
-    pub fn is_moderator(&self) -> bool {
-        self.role == "moderator" || self.role == "admin"
-    }
 }
 
 /// separates a taken name from a real failure, so the caller can show a form error
