@@ -7,18 +7,17 @@ mod register;
 mod rss;
 mod submit;
 
-use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
     asset::{Asset, asset},
     context::{Cx, CxBuilder, app_context, memoize},
-    cookie::{Cookie, Cookies, SameSite, cookie_store, cookies, time::Duration},
+    cookie::{Cookie, Cookies, SameSite, cookies, time::Duration},
     font::fontsource::fontsource_font,
     icon::icon,
     router::{
         Body, Method, Next, StatusCode,
-        error::{NotFoundError, too_many_requests},
+        error::{NotFoundError, too_many_requests, unauthorized},
         layer, layout, not_found, page, query_params,
         request::{headers, method, uri},
         response::Response,
@@ -31,7 +30,10 @@ use crate::{
     auth::current_user,
     content::{domain_of, time_ago},
     rate_limit::{RateLimiter, client_key},
-    repo::articles,
+    repo::{
+        articles::{self, Cursor},
+        votes,
+    },
     components::{
         avatar::avatar,
         button::{ButtonSize, ButtonVariant, button_variants},
@@ -53,10 +55,11 @@ not_found!("/");
 const FAVICON: Asset = asset!("./assets/favicon.svg");
 
 // voted state rides a data attribute so the class list can stay static
-pub(crate) const VOTE_BUTTON: &str = "text-muted-foreground enabled:hover:text-foreground \
-    disabled:opacity-40 active:scale-[0.97] \
-    transition-[color,background-color,transform] duration-150 \
-    data-[voted=true]:text-primary data-[voted=true]:animate-vote-pop";
+pub(crate) const VOTE_BUTTON: &str = "text-muted-foreground hover:text-foreground \
+    active:scale-[0.97] transition-[color,background-color,transform] duration-150 \
+    data-[voted=true]:animate-vote-pop";
+pub(crate) const VOTE_UP_TINT: &str = "data-[voted=true]:text-primary";
+pub(crate) const VOTE_DOWN_TINT: &str = "data-[voted=true]:text-destructive";
 
 /// CookieStore::commit writes with no Path, so a cookie set in a procedure
 /// would scope itself to /_topcoat/procedures/... and never come back
@@ -65,36 +68,6 @@ fn jar(cx: &Cx) -> impl Cookies {
         .default_path("/")
         .default_http_only(true)
         .default_same_site(SameSite::Lax)
-}
-
-// stopgap until 1.5 moves votes into their own table keyed on the voter
-#[derive(Default, Serialize, Deserialize)]
-struct Votes {
-    ids: Vec<i64>,
-}
-
-pub(crate) fn has_voted(cx: &Cx, item_id: i64) -> bool {
-    cookie_store::<Votes, _>(jar(cx), "votes")
-        .parse_or_default()
-        .read()
-        .ids
-        .contains(&item_id)
-}
-
-pub(crate) async fn upvote(cx: &Cx, item_id: i64) -> Result<f64> {
-    let pool: &PgPool = app_context(cx);
-    if has_voted(cx, item_id) {
-        return Ok(articles::get(pool, item_id)
-            .await?
-            .map_or(0.0, |item| item.score));
-    }
-
-    let score = articles::increment_score(pool, item_id).await?;
-    cookie_store::<Votes, _>(jar(cx), "votes")
-        .parse_or_default()
-        .update(|votes| votes.ids.push(item_id))
-        .commit()?;
-    Ok(score)
 }
 
 #[memoize]
@@ -269,17 +242,26 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
 #[query_params(error = redirect("?"))]
 struct BoardQuery {
     tag: Option<String>,
+    after: Option<String>,
 }
+
+/// one screen of the ranked list. the front page is unbounded without it, and
+/// it grows with every submission
+const PAGE: i64 = 30;
 
 #[page]
 async fn home(cx: &Cx) -> Result {
     let query = query_params::<BoardQuery>(cx)?;
     let active_tag = query.tag.clone().unwrap_or_default();
+    let after = query.after.clone().unwrap_or_default();
     let pool: &PgPool = app_context(cx);
     let tags = articles::tags(pool).await?;
     let (total_items, total_comments) = articles::totals(pool).await?;
 
     view! {
+        // two signals: the box shows every keystroke, the shard only sees the
+        // text the visitor stopped on
+        signal typed = String::new();
         signal search = String::new();
 
         <p class="mb-1 text-sm text-muted-foreground">
@@ -320,27 +302,63 @@ async fn home(cx: &Cx) -> Result {
                         id="item-search"
                         type="search"
                         placeholder="rust, tailwind, dogfooding..."
-                        :value=$(search.get())
-                        @input=$(|e: Event| search.set(e.target.value))
+                        :value=$(typed.get())
+                        // the vocabulary has no timers, so the debounce is a
+                        // raw timeout that publishes the settled text
+                        @input=$(|e: Event| {
+                            let _debounce = raw!(
+                                "(clearTimeout(globalThis.__ridgelineSearch), \
+                                  globalThis.__ridgelineSearch = setTimeout( \
+                                      () => ${search}.set(${typed}.get()), 250), 0)",
+                                0.0
+                            );
+                            typed.set(e.target.value)
+                        })
                     }
                 )
             </div>
         </div>
 
-        front_page_items(query: $(search.get()), tag: $(active_tag.clone()))
+        front_page_items(query: $(search.get()), tag: $(active_tag.clone()), after: $(after.clone()))
     }
 }
 
 #[shard]
-async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
+async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) -> Result {
     let pool: &PgPool = app_context(cx);
     let needle = query.trim();
-    let items = articles::list(
-        pool,
-        (!tag.is_empty()).then_some(tag.as_str()),
-        (!needle.is_empty()).then_some(needle),
-    )
-    .await?;
+    let viewer = current_user(cx).await?;
+    // a cursor names a position in the ranked list, which a search reorders, so
+    // typing in the box starts again from the top rather than mid-way down
+    let cursor = needle.is_empty().then(|| Cursor::parse(&after)).flatten();
+    let filter = (!tag.is_empty()).then_some(tag.as_str());
+    let viewer_id = viewer.as_ref().map(|user| user.id);
+
+    // search is ranked by relevance and bounded to one page: a cursor names a
+    // position in the ranked list, which relevance reorders
+    let (items, resume_at) = if needle.is_empty() {
+        let mut rows = articles::list(pool, filter, viewer_id, cursor, PAGE + 1).await?;
+
+        // one row past the page tells us whether there is another page, without
+        // a second count query over a growing table
+        let overflowed = i64::try_from(rows.len()).unwrap_or(i64::MAX) > PAGE;
+        if overflowed {
+            rows.truncate(usize::try_from(PAGE).unwrap_or(usize::MAX));
+        }
+        let resume_at = overflowed
+            .then(|| rows.last())
+            .flatten()
+            .map(articles::Article::cursor);
+        (rows, resume_at)
+    } else {
+        (articles::search(pool, filter, needle, viewer_id, PAGE).await?, None)
+    };
+
+    let next = resume_at.map(|cursor| match tag.is_empty() {
+        true => format!("/?after={cursor}"),
+        false => format!("/?tag={tag}&after={cursor}"),
+    });
+    let signed_in = viewer.is_some();
 
     view! {
         if items.is_empty() {
@@ -351,30 +369,50 @@ async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
                 let comment_count = item.comment_count;
                 let target = item.url.clone().unwrap_or_else(|| format!("/items/{}", item.id));
                 let delay_ms = index.min(8) * 40;
-                let already_voted = has_voted(cx, item.id);
 
                 signal item_id = item.id as f64 ;
                 signal score = item.score ;
-                signal voted = already_voted;
+                signal my_vote = f64::from(item.my_vote);
 
                 <li
                     class="flex gap-3 border-b border-border py-3 last:border-b-0 animate-fade-in-up"
                     style=(format!("animation-delay: {delay_ms}ms"))
                 >
                     <div class="flex w-6 shrink-0 flex-col items-center pt-0.5">
-                        <button
-                            aria-label="Upvote"
-                            :disabled=$(voted.get())
-                            :data-voted=$(if voted.get() { "true" } else { "false" })
-                            class=(VOTE_BUTTON)
-                            @click=$(async |_e| {
-                                score.set(upvote_item(item_id.get()).await);
-                                voted.set(true);
-                            })
-                        >
-                            icon(data: feather::CHEVRON_UP, size: 16)
-                        </button>
-                        <span class="text-xs tabular-nums text-muted-foreground">$(score.get())</span>
+                        if signed_in {
+                            <button
+                                aria-label="Upvote"
+                                :data-voted=$(if my_vote.get() > 0.0 { "true" } else { "false" })
+                                class=(class!(VOTE_BUTTON, VOTE_UP_TINT))
+                                @click=$(async |_e| {
+                                    let next = if my_vote.get() > 0.0 { 0.0 } else { 1.0 };
+                                    score.set(vote_item(item_id.get(), 1.0).await);
+                                    my_vote.set(next);
+                                })
+                            >
+                                icon(data: feather::CHEVRON_UP, size: 16)
+                            </button>
+                            <span class="text-xs tabular-nums text-muted-foreground">$(score.get())</span>
+                            <button
+                                aria-label="Downvote"
+                                :data-voted=$(if my_vote.get() < 0.0 { "true" } else { "false" })
+                                class=(class!(VOTE_BUTTON, VOTE_DOWN_TINT))
+                                @click=$(async |_e| {
+                                    let next = if my_vote.get() < 0.0 { 0.0 } else { -1.0 };
+                                    score.set(vote_item(item_id.get(), -1.0).await);
+                                    my_vote.set(next);
+                                })
+                            >
+                                icon(data: feather::CHEVRON_DOWN, size: 16)
+                            </button>
+                        } else {
+                            // anonymous visitors get a link, not a control that
+                            // calls a procedure only to be turned away
+                            <a href="/login" aria-label="Sign in to vote" class=(VOTE_BUTTON)>
+                                icon(data: feather::CHEVRON_UP, size: 16)
+                            </a>
+                            <span class="text-xs tabular-nums text-muted-foreground">$(score.get())</span>
+                        }
                     </div>
                     <div class="min-w-0">
                         <span class="mr-1 text-xs tabular-nums text-muted-foreground">(format!("{}.", index + 1))</span>
@@ -392,12 +430,30 @@ async fn front_page_items(cx: &Cx, query: String, tag: String) -> Result {
                 </li>
             }
         </ol>
+
+        match next {
+            // a link, not a button: the page is bookmarkable and the browser's
+            // back button is the previous page
+            Some(href) => <a
+                href=(href)
+                class="mt-4 inline-block text-sm text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
+            >"More"</a>,
+            None => "",
+        }
     }
 }
 
+/// returns the article's score after the vote. casting the same direction
+/// twice clears it, which is what the caller's optimistic update mirrors.
 #[procedure]
-async fn upvote_item(cx: &Cx, item_id: f64) -> Result<f64> {
+pub(crate) async fn vote_item(cx: &Cx, item_id: f64, value: f64) -> Result<f64> {
     #[expect(clippy::cast_possible_truncation)]
     let id = item_id as i64;
-    upvote(cx, id).await
+    let Some(user) = current_user(cx).await? else {
+        return Err(unauthorized().into());
+    };
+
+    let direction: i16 = if value > 0.0 { 1 } else { -1 };
+    let pool: &PgPool = app_context(cx);
+    Ok(votes::cast(pool, user.id, id, direction).await?.unwrap_or(0.0))
 }
