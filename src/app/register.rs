@@ -23,7 +23,9 @@ struct RegisterError {
 
 #[page]
 async fn register_form(cx: &Cx) -> Result {
-    let error = query_params::<RegisterError>(cx).ok().and_then(|q| q.error.clone());
+    let error = query_params::<RegisterError>(cx)
+        .ok()
+        .and_then(|q| q.error.clone());
 
     view! {
         <h1 class="text-2xl font-bold tracking-tight">"Create an account"</h1>
