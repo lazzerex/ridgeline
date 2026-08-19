@@ -20,6 +20,11 @@ services:
       - key: HOST
         value: 0.0.0.0
 
+      # absolute links in the rss feed come from here rather than from the
+      # host header, which behind a proxy is whatever the client sent
+      - key: PUBLIC_BASE_URL
+        value: https://ridgeline-news.onrender.com
+
       # set in the dashboard, never here. use neon's DIRECT endpoint: the
       # -pooler host is pgbouncer in transaction mode and does not support
       # prepared statements, which sqlx relies on.
