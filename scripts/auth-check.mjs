@@ -120,8 +120,7 @@ await evaluate(`(() => {
 await waitForRender();
 check("login with correct password works", (await nav()).includes(user));
 
-// votes are procedure POSTs and share the register/login bucket, so this block
-// spends its own address rather than draining what is left of that one
+// votes are POSTs on the shared rate-limit bucket, so spend a fresh address
 await send("Network.setExtraHTTPHeaders", {
   headers: { "X-Forwarded-For": `198.51.100.${2 + Math.floor(Math.random() * 200)}` },
 });
@@ -145,8 +144,7 @@ check("upvoting raises the score", await waitForScore(before + 1), `${before} ->
 
 await goto(`${BASE}/`);
 check("the vote survives a reload", (await scoreOf()) === before + 1, `expected ${before + 1}, got ${await scoreOf()}`);
-// the voted style rides a data attribute plus a static tailwind variant, so it
-// has to survive a reload from server-rendered html, not just hydration
+// the voted style must survive a reload, not just hydration
 check(
   "the button reads as voted after a reload",
   (await evaluate(`document.querySelector('${upvote}').dataset.voted`)) === "true",

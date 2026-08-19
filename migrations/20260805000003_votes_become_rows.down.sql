@@ -2,8 +2,8 @@ delete from votes v
 using users u
 where v.user_id = u.id and u.email like '%@ridgeline.invalid';
 
--- restores the invented seed scores. articles created after the seed keep
--- whatever their remaining votes add up to, which for them is correct.
+-- restores the invented seed scores. later articles keep what their votes
+-- add up to, which for them is correct.
 update articles a
 set score = seed.score, vote_count = seed.score::int
 from (values

@@ -176,8 +176,7 @@ async function main() {
       ? pass("theme toggle flips the dark class")
       : fail("theme toggle flips the dark class", `stayed ${themeBefore}`);
 
-    // this suite browses anonymously, so the vote cycle itself lives in
-    // scripts/auth-check.mjs, which has a session to vote with
+    // this suite is anonymous; the vote cycle lives in auth-check.mjs
     const anonVote = await session.evaluate(`(() => {
       const button = document.querySelector('ol li button[aria-label="Upvote"]');
       const link = document.querySelector('ol li a[aria-label="Sign in to vote"]');
@@ -187,8 +186,7 @@ async function main() {
       ? pass("anonymous front page offers a sign-in link in place of voting")
       : fail("anonymous front page offers a sign-in link in place of voting");
 
-    // typed a character at a time, because the point of the debounce is that a
-    // burst of keystrokes costs one request rather than one request each
+    // a burst of keystrokes must cost one request, not one each
     const rowsBefore = await session.evaluate("document.querySelectorAll('ol li').length");
     session.shardRequests.length = 0;
     await session.evaluate(`(() => {
