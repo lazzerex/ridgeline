@@ -120,8 +120,56 @@ await evaluate(`(() => {
 await waitForRender();
 check("login with correct password works", (await nav()).includes(user));
 
+// votes are procedure POSTs and share the register/login bucket, so this block
+// spends its own address rather than draining what is left of that one
+await send("Network.setExtraHTTPHeaders", {
+  headers: { "X-Forwarded-For": `198.51.100.${2 + Math.floor(Math.random() * 200)}` },
+});
+
+const upvote = 'li button[aria-label="Upvote"]';
+const scoreOf = async () =>
+  Number(await evaluate(`document.querySelector('${upvote}')?.nextElementSibling?.textContent?.trim()`));
+const waitForScore = async (target) => {
+  for (let i = 0; i < 50; i++) {
+    if ((await scoreOf()) === target) return true;
+    await sleep(100);
+  }
+  return false;
+};
+
+await goto(`${BASE}/`);
+check("signed-in visitors get vote controls", await evaluate(`!!document.querySelector('${upvote}')`));
+const before = await scoreOf();
+await evaluate(`document.querySelector('${upvote}').click()`);
+check("upvoting raises the score", await waitForScore(before + 1), `${before} -> ${await scoreOf()}`);
+
+await goto(`${BASE}/`);
+check("the vote survives a reload", (await scoreOf()) === before + 1, `expected ${before + 1}, got ${await scoreOf()}`);
+// the voted style rides a data attribute plus a static tailwind variant, so it
+// has to survive a reload from server-rendered html, not just hydration
+check(
+  "the button reads as voted after a reload",
+  (await evaluate(`document.querySelector('${upvote}').dataset.voted`)) === "true",
+);
+const votedColor = await evaluate(`getComputedStyle(document.querySelector('${upvote}')).color`);
+const mutedColor = await evaluate("getComputedStyle(document.querySelector('footer')).color");
+check("the voted button is visually distinct", votedColor !== mutedColor, `both ${votedColor}`);
+
+await evaluate(`document.querySelector('${upvote}').click()`);
+check("voting the same way again clears it", await waitForScore(before), `expected ${before}, got ${await scoreOf()}`);
+await goto(`${BASE}/`);
+check("clearing the vote survives a reload", (await scoreOf()) === before, `expected ${before}, got ${await scoreOf()}`);
+
 await evaluate("document.querySelector('form[action=\"/logout\"]').submit()");
 await waitForRender();
+await goto(`${BASE}/`);
+check(
+  "anonymous visitors get a sign-in link rather than a vote button",
+  await evaluate(
+    `!document.querySelector('${upvote}') && !!document.querySelector('li a[aria-label="Sign in to vote"]')`,
+  ),
+);
+
 await goto(`${BASE}/login`);
 await evaluate(`(() => {
   const set = (sel, v) => {
