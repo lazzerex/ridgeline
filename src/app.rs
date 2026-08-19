@@ -1,4 +1,4 @@
-﻿mod about;
+mod about;
 mod api;
 mod items;
 mod login;
@@ -28,17 +28,17 @@ use topcoat::{
 
 use crate::{
     auth::current_user,
-    content::{domain_of, time_ago},
-    rate_limit::{RateLimiter, client_key},
-    repo::{
-        articles::{self, Cursor},
-        votes,
-    },
     components::{
         avatar::avatar,
         button::{ButtonSize, ButtonVariant, button_variants},
         input::input,
         label::label,
+    },
+    content::{domain_of, time_ago},
+    rate_limit::{RateLimiter, client_key},
+    repo::{
+        articles::{self, Cursor},
+        votes,
     },
 };
 
@@ -80,7 +80,11 @@ fn theme(cx: &Cx) -> &'static str {
 
 #[procedure]
 async fn toggle_theme(cx: &Cx) -> Result<String> {
-    let next = if *theme(cx) == "dark" { "light" } else { "dark" };
+    let next = if *theme(cx) == "dark" {
+        "light"
+    } else {
+        "dark"
+    };
     jar(cx).add(
         Cookie::build(("theme", next))
             .path("/")
@@ -245,8 +249,7 @@ struct BoardQuery {
     after: Option<String>,
 }
 
-/// one screen of the ranked list. the front page is unbounded without it, and
-/// it grows with every submission
+/// one screen of the ranked list; the front page is unbounded without it
 const PAGE: i64 = 30;
 
 #[page]
@@ -259,8 +262,7 @@ async fn home(cx: &Cx) -> Result {
     let (total_items, total_comments) = articles::totals(pool).await?;
 
     view! {
-        // two signals: the box shows every keystroke, the shard only sees the
-        // text the visitor stopped on
+        // the box shows every keystroke; the shard only sees where typing stopped
         signal typed = String::new();
         signal search = String::new();
 
@@ -303,8 +305,7 @@ async fn home(cx: &Cx) -> Result {
                         type="search"
                         placeholder="rust, tailwind, dogfooding..."
                         :value=$(typed.get())
-                        // the vocabulary has no timers, so the debounce is a
-                        // raw timeout that publishes the settled text
+                        // no timers in the vocabulary, so the debounce is raw
                         @input=$(|e: Event| {
                             let _debounce = raw!(
                                 "(clearTimeout(globalThis.__ridgelineSearch), \
@@ -328,19 +329,16 @@ async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) ->
     let pool: &PgPool = app_context(cx);
     let needle = query.trim();
     let viewer = current_user(cx).await?;
-    // a cursor names a position in the ranked list, which a search reorders, so
-    // typing in the box starts again from the top rather than mid-way down
+    // a search reorders the list, so a cursor into the ranked order no longer
+    // points anywhere meaningful
     let cursor = needle.is_empty().then(|| Cursor::parse(&after)).flatten();
     let filter = (!tag.is_empty()).then_some(tag.as_str());
     let viewer_id = viewer.as_ref().map(|user| user.id);
 
-    // search is ranked by relevance and bounded to one page: a cursor names a
-    // position in the ranked list, which relevance reorders
     let (items, resume_at) = if needle.is_empty() {
         let mut rows = articles::list(pool, filter, viewer_id, cursor, PAGE + 1).await?;
 
-        // one row past the page tells us whether there is another page, without
-        // a second count query over a growing table
+        // one row past the page, so there is no count query over a growing table
         let overflowed = i64::try_from(rows.len()).unwrap_or(i64::MAX) > PAGE;
         if overflowed {
             rows.truncate(usize::try_from(PAGE).unwrap_or(usize::MAX));
@@ -351,7 +349,10 @@ async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) ->
             .map(articles::Article::cursor);
         (rows, resume_at)
     } else {
-        (articles::search(pool, filter, needle, viewer_id, PAGE).await?, None)
+        (
+            articles::search(pool, filter, needle, viewer_id, PAGE).await?,
+            None,
+        )
     };
 
     let next = resume_at.map(|cursor| match tag.is_empty() {
@@ -406,8 +407,7 @@ async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) ->
                                 icon(data: feather::CHEVRON_DOWN, size: 16)
                             </button>
                         } else {
-                            // anonymous visitors get a link, not a control that
-                            // calls a procedure only to be turned away
+                            // signed out: a link, not a control that would be refused
                             <a href="/login" aria-label="Sign in to vote" class=(VOTE_BUTTON)>
                                 icon(data: feather::CHEVRON_UP, size: 16)
                             </a>
@@ -432,8 +432,7 @@ async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) ->
         </ol>
 
         match next {
-            // a link, not a button: the page is bookmarkable and the browser's
-            // back button is the previous page
+            // a link, so the page is bookmarkable and back is the previous page
             Some(href) => <a
                 href=(href)
                 class="mt-4 inline-block text-sm text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
@@ -443,8 +442,8 @@ async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) ->
     }
 }
 
-/// returns the article's score after the vote. casting the same direction
-/// twice clears it, which is what the caller's optimistic update mirrors.
+/// returns the score after the vote; the same direction twice clears it,
+/// which is the rule the caller's optimistic update mirrors
 #[procedure]
 pub(crate) async fn vote_item(cx: &Cx, item_id: f64, value: f64) -> Result<f64> {
     #[expect(clippy::cast_possible_truncation)]
@@ -455,5 +454,7 @@ pub(crate) async fn vote_item(cx: &Cx, item_id: f64, value: f64) -> Result<f64> 
 
     let direction: i16 = if value > 0.0 { 1 } else { -1 };
     let pool: &PgPool = app_context(cx);
-    Ok(votes::cast(pool, user.id, id, direction).await?.unwrap_or(0.0))
+    Ok(votes::cast(pool, user.id, id, direction)
+        .await?
+        .unwrap_or(0.0))
 }

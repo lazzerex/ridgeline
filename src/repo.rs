@@ -9,6 +9,8 @@ mod tests;
 use sqlx::postgres::PgPool;
 
 pub async fn ping(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query_scalar::<_, i32>("select 1").fetch_one(pool).await?;
+    sqlx::query_scalar::<_, i32>("select 1")
+        .fetch_one(pool)
+        .await?;
     Ok(())
 }

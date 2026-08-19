@@ -23,7 +23,9 @@ struct LoginError {
 
 #[page]
 async fn login_form(cx: &Cx) -> Result {
-    let error = query_params::<LoginError>(cx).ok().and_then(|q| q.error.clone());
+    let error = query_params::<LoginError>(cx)
+        .ok()
+        .and_then(|q| q.error.clone());
 
     view! {
         <h1 class="text-2xl font-bold tracking-tight">"Sign in"</h1>

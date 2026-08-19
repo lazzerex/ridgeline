@@ -9,7 +9,9 @@ use crate::{components::avatar::avatar, repo::comments::Comment};
 
 /// same author always maps to the same hue
 pub fn avatar_color(author: &str) -> String {
-    let hash = author.bytes().fold(5381u32, |h, b| h.wrapping_mul(33).wrapping_add(u32::from(b)));
+    let hash = author.bytes().fold(5381u32, |h, b| {
+        h.wrapping_mul(33).wrapping_add(u32::from(b))
+    });
     format!("oklch(0.6 0.1 {})", hash % 360)
 }
 
@@ -27,13 +29,19 @@ pub fn sanitize_url(input: &str) -> Option<String> {
     let url = input.trim();
     let (scheme, rest) = url.split_once("://")?;
     let is_web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
-    let has_host = rest.split(['/', '?', '#']).next().is_some_and(|host| !host.is_empty());
+    let has_host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .is_some_and(|host| !host.is_empty());
     (is_web && has_host).then(|| url.to_owned())
 }
 
 pub fn domain_of(url: &str) -> String {
     let without_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let host = without_scheme.split(['/', '?', '#']).next().unwrap_or(without_scheme);
+    let host = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(without_scheme);
     host.strip_prefix("www.").unwrap_or(host).to_owned()
 }
 
@@ -78,6 +86,34 @@ fn render_markdown(source: &str) -> String {
         .link_rel(Some("nofollow noopener noreferrer"))
         .clean(&html)
         .to_string()
+}
+
+/// recursive call is boxed because rust rejects unboxed recursion in async fn
+pub async fn render_comments(cx: &Cx, comments: &[Comment], parent_id: Option<i64>) -> Result {
+    let children: Vec<&Comment> = comments
+        .iter()
+        .filter(|comment| comment.parent_id == parent_id)
+        .collect();
+
+    let mut rendered: Vec<(&Comment, View)> = Vec::with_capacity(children.len());
+    for comment in children {
+        let subtree = Box::pin(render_comments(cx, comments, Some(comment.id))).await?;
+        rendered.push((comment, subtree));
+    }
+
+    view! {
+        cx =>
+        for (comment, subtree) in rendered {
+            <div class="mt-3 border-l border-border pl-3">
+                <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    avatar(name: comment.author.clone())
+                    (comment.author.clone()) " - " (time_ago(comment.created_at))
+                </p>
+                <div class="markdown mt-1 text-sm">(Markdown(&comment.body))</div>
+                (subtree)
+            </div>
+        }
+    }
 }
 
 #[cfg(test)]
@@ -154,30 +190,5 @@ mod tests {
         let html = render_markdown("[x](https://example.com)");
         assert!(html.contains("nofollow"), "{html}");
         assert!(html.contains("noopener"), "{html}");
-    }
-}
-
-/// recursive call is boxed because rust rejects unboxed recursion in async fn
-pub async fn render_comments(cx: &Cx, comments: &[Comment], parent_id: Option<i64>) -> Result {
-    let children: Vec<&Comment> = comments.iter().filter(|comment| comment.parent_id == parent_id).collect();
-
-    let mut rendered: Vec<(&Comment, View)> = Vec::with_capacity(children.len());
-    for comment in children {
-        let subtree = Box::pin(render_comments(cx, comments, Some(comment.id))).await?;
-        rendered.push((comment, subtree));
-    }
-
-    view! {
-        cx =>
-        for (comment, subtree) in rendered {
-            <div class="mt-3 border-l border-border pl-3">
-                <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    avatar(name: comment.author.clone())
-                    (comment.author.clone()) " - " (time_ago(comment.created_at))
-                </p>
-                <div class="markdown mt-1 text-sm">(Markdown(&comment.body))</div>
-                (subtree)
-            </div>
-        }
     }
 }

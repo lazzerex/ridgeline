@@ -1,15 +1,11 @@
-/// The public origin, `https://ridgeline-news.onrender.com` in production.
-///
-/// Behind a proxy the `Host` header is whatever the client sent and carries no
-/// scheme, so anything that emits absolute links has to read them from
-/// configuration. Deriving them from the request lets a caller inject their own
-/// host into the feed and emits `http://` links from a TLS-terminated site.
+/// the public origin. behind a proxy the `Host` header is whatever the client
+/// sent and carries no scheme, so absolute links are configured, not derived
 pub struct BaseUrl(String);
 
 impl BaseUrl {
     pub fn from_env() -> Self {
-        let raw = std::env::var("PUBLIC_BASE_URL")
-            .unwrap_or_else(|_| "http://localhost:3000".to_owned());
+        let raw =
+            std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| "http://localhost:3000".to_owned());
         Self(raw.trim_end_matches('/').to_owned())
     }
 
