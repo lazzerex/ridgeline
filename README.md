@@ -45,8 +45,8 @@ It began as an exercise in how much of Topcoat's surface fits into one small app
 - Module based routing derived from the file tree (`module_router!`), with nested layouts, an explicit path override for `/rss.xml`, and a root middleware layer.
 - Typed path and query parameters.
 - Live search and tag filtering through a `#[shard]`, a server rendered fragment that refetches as its inputs change, with no full page reload.
-- Upvoting and the dark mode toggle through `signal` and `#[procedure]`: state lives in a signal, a click calls a server procedure, and the DOM updates in place.
-- A typed cookie store recording which items a browser has already upvoted, stamped with a per process epoch so a cookie from a previous run cannot be mistaken for a live vote.
+- Voting and the dark mode toggle through `signal` and `#[procedure]`: state lives in a signal, a click calls a server procedure, and the DOM updates in place.
+- Votes as rows keyed on `(user_id, article_id)`, so a vote belongs to an account rather than to a browser. Voting requires an account; anonymous visitors get a link to sign in. Casting the same direction twice clears the vote, and the article's score is recomputed from the rows behind it rather than adjusted by a delta.
 - Plain HTML forms for items and comments, with server side validation and post/redirect/get.
 - A recursive comment tree renderer, boxed to satisfy Rust's rules against unbounded recursion in async functions.
 - A branded 404, rendered by catching the framework's not-found error inside a layout via `not_found!`.
