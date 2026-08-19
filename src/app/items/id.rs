@@ -12,7 +12,7 @@ use topcoat::{
 };
 
 use crate::{
-    app::{VOTE_BUTTON, has_voted, upvote_item},
+    app::{VOTE_BUTTON, VOTE_DOWN_TINT, VOTE_UP_TINT, vote_item},
     auth::current_user,
     content::{MAX_BODY, Markdown, over_limit, render_comments, time_ago},
     repo::{articles, comments},
@@ -40,11 +40,13 @@ struct ItemError {
 async fn item_detail(cx: &Cx) -> Result {
     let item_id = *path_param::<ItemId>(cx)?;
     let pool: &PgPool = app_context(cx);
-    let item = articles::get(pool, item_id).await?.ok_or_not_found()?;
+    let viewer = current_user(cx).await?;
+    let item = articles::get(pool, item_id, viewer.as_ref().map(|user| user.id))
+        .await?
+        .ok_or_not_found()?;
     let comments = comments::for_article(pool, item_id).await?;
     let comment_count = comments.len();
-    let already_voted = has_voted(cx, item_id);
-    let viewer = current_user(cx).await?;
+    let signed_in = viewer.is_some();
     let query = query_params::<ItemError>(cx).ok();
     let error = query.as_ref().and_then(|q| q.error.clone());
     let just_created = query.as_ref().is_some_and(|q| q.created.is_some());
@@ -52,7 +54,7 @@ async fn item_detail(cx: &Cx) -> Result {
     view! {
         signal item_id = item_id as f64 ;
         signal score = item.score ;
-        signal voted = already_voted;
+        signal my_vote = f64::from(item.my_vote);
 
         if just_created {
             <div class="mb-4 animate-fade-in-down rounded-lg border border-border bg-foreground/5 px-4 py-3 text-sm">
@@ -63,19 +65,38 @@ async fn item_detail(cx: &Cx) -> Result {
         <article>
             <h1 class="text-2xl font-bold tracking-tight">(item.title.clone())</h1>
             <div class="mt-2 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                <button
-                    aria-label="Upvote"
-                    :disabled=$(voted.get())
-                    :data-voted=$(if voted.get() { "true" } else { "false" })
-                    class=(class!("inline-flex items-center gap-1", VOTE_BUTTON))
-                    @click=$(async |_e| {
-                        score.set(upvote_item(item_id.get()).await);
-                        voted.set(true);
-                    })
-                >
-                    icon(data: feather::CHEVRON_UP, size: 14)
-                    $(score.get()) " points"
-                </button>
+                if signed_in {
+                    <button
+                        aria-label="Upvote"
+                        :data-voted=$(if my_vote.get() > 0.0 { "true" } else { "false" })
+                        class=(class!("inline-flex items-center gap-1", VOTE_BUTTON, VOTE_UP_TINT))
+                        @click=$(async |_e| {
+                            let next = if my_vote.get() > 0.0 { 0.0 } else { 1.0 };
+                            score.set(vote_item(item_id.get(), 1.0).await);
+                            my_vote.set(next);
+                        })
+                    >
+                        icon(data: feather::CHEVRON_UP, size: 14)
+                        $(score.get()) " points"
+                    </button>
+                    <button
+                        aria-label="Downvote"
+                        :data-voted=$(if my_vote.get() < 0.0 { "true" } else { "false" })
+                        class=(class!("inline-flex items-center gap-1", VOTE_BUTTON, VOTE_DOWN_TINT))
+                        @click=$(async |_e| {
+                            let next = if my_vote.get() < 0.0 { 0.0 } else { -1.0 };
+                            score.set(vote_item(item_id.get(), -1.0).await);
+                            my_vote.set(next);
+                        })
+                    >
+                        icon(data: feather::CHEVRON_DOWN, size: 14)
+                    </button>
+                } else {
+                    <a href="/login" class=(class!("inline-flex items-center gap-1", VOTE_BUTTON))>
+                        icon(data: feather::CHEVRON_UP, size: 14)
+                        $(score.get()) " points"
+                    </a>
+                }
                 <span class="flex items-center gap-1.5">
                     avatar(name: item.author.clone())
                     "by " (item.author.clone())
