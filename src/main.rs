@@ -1,6 +1,7 @@
 mod app;
 mod auth;
 mod components;
+mod config;
 mod content;
 mod db;
 mod rate_limit;
@@ -13,6 +14,7 @@ use topcoat::{
     session::{RouterBuilderSessionExt, SessionConfig},
 };
 
+use config::BaseUrl;
 use rate_limit::RateLimiter;
 
 #[tokio::main]
@@ -36,6 +38,7 @@ async fn main() {
              stylesheet and favicon will be missing",
         ))
         .app_context(RateLimiter::new())
+        .app_context(BaseUrl::from_env())
         .app_context(pool)
         .build();
 
