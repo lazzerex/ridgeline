@@ -33,6 +33,25 @@ $anonSubmit = curl.exe -s -o NUL -w "%{http_code}" "$BaseUrl/submit"
 if ($anonSubmit -eq "307") { "  PASS  /submit redirects anonymous visitors" } else { "  FAIL  /submit got $anonSubmit, expected 307"; $failed++ }
 $anonPost = curl.exe -s -o NUL -w "%{redirect_url}" -X POST "$BaseUrl/submit" -H "Origin: $BaseUrl" -H "X-Forwarded-For: 198.51.100.1" -d "title=anon"
 if ($anonPost -like "*/login*") { "  PASS  anonymous POST /submit redirects to login" } else { "  FAIL  anonymous POST was not redirected ($anonPost)"; $failed++ }
+$anonHome = (curl.exe -s "$BaseUrl/") -join "`n"
+if ($anonHome -notmatch 'aria-label="Upvote"' -and $anonHome -match 'aria-label="Sign in to vote"') {
+    "  PASS  anonymous front page renders no vote control"
+} else { "  FAIL  anonymous front page still renders a vote control"; $failed++ }
+
+"Pagination (keyset, so page two must neither skip nor repeat)"
+$firstPage = (curl.exe -s "$BaseUrl/") -join "`n"
+$idsOf = { param($html) [regex]::Matches($html, 'href="/items/(\d+)"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique }
+if ($firstPage -match 'href="/\?after=([^"]+)"') {
+    $secondPage = (curl.exe -s "$BaseUrl/?after=$($Matches[1])") -join "`n"
+    $firstIds = & $idsOf $firstPage
+    $secondIds = & $idsOf $secondPage
+    $shared = @($firstIds | Where-Object { $secondIds -contains $_ })
+    if ($firstIds.Count -le 30) { "  PASS  the front page is bounded ($($firstIds.Count) items)" } else { "  FAIL  front page rendered $($firstIds.Count) items"; $failed++ }
+    if ($secondIds.Count -gt 0 -and $shared.Count -eq 0) { "  PASS  page two is disjoint from page one" } else { "  FAIL  page two shared $($shared.Count) item(s) with page one"; $failed++ }
+} else {
+    "  FAIL  no More link; seed more than 30 articles to exercise pagination"
+    $failed++
+}
 
 "Error pages (must render through root_layout, not a bare status)"
 Check "/no-such-page" 404 "Back to the board"
