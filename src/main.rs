@@ -4,6 +4,7 @@ mod components;
 mod config;
 mod content;
 mod db;
+mod ingest;
 mod rate_limit;
 mod repo;
 
@@ -28,6 +29,8 @@ async fn main() {
         .run(&pool)
         .await
         .expect("database migrations failed");
+
+    tokio::spawn(ingest::worker(pool.clone()));
 
     let router = app::router()
         .discover()
