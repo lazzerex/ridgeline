@@ -4,7 +4,7 @@
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use time::{Duration, OffsetDateTime};
 
-use super::{articles, comments, users, votes};
+use super::{articles, comments, sources, users, votes};
 
 async fn pool() -> Option<PgPool> {
     let _ = dotenvy::dotenv();
@@ -395,4 +395,140 @@ async fn an_expired_session_does_not_authenticate() {
 
     users::delete_session(&pool, &token).await.ok();
     drop_user(&pool, user.id).await;
+}
+
+#[tokio::test]
+async fn ingested_articles_dedup_on_their_canonical_url() {
+    let pool = pool_or_skip!();
+    let tag = tag_for("ing");
+    let url = format!("https://example.invalid/{tag}");
+
+    let source_id = sqlx::query_scalar::<_, i64>(
+        "insert into sources (name, homepage, rss_url, fetch_every)
+         values ($1, 'https://example.invalid', $2, '30 minutes')
+         returning id",
+    )
+    .bind(&tag)
+    .bind(format!("{url}/feed.xml"))
+    .fetch_one(&pool)
+    .await
+    .expect("insert source");
+
+    let item = articles::Incoming {
+        title: format!("Ingested {tag}"),
+        url: url.clone(),
+        summary: Some("A summary from the publisher.".to_owned()),
+        tags: vec![tag.clone()],
+        published_at: OffsetDateTime::now_utc() - Duration::hours(3),
+    };
+
+    assert!(
+        articles::insert_ingested(&pool, source_id, &item)
+            .await
+            .expect("first insert"),
+        "a new link must be inserted"
+    );
+    assert!(
+        !articles::insert_ingested(&pool, source_id, &item)
+            .await
+            .expect("second insert"),
+        "the same link on a later run must be a no-op, not an error"
+    );
+
+    // the source join is the author for a row with no submitter
+    let listed = articles::list(&pool, Some(&tag), None, None, 10)
+        .await
+        .expect("list by tag");
+    assert_eq!(listed.len(), 1, "the duplicate must not reach the board");
+    assert_eq!(listed[0].author, tag);
+
+    sqlx::query("delete from articles where source_id = $1")
+        .bind(source_id)
+        .execute(&pool)
+        .await
+        .ok();
+    sqlx::query("delete from sources where id = $1")
+        .bind(source_id)
+        .execute(&pool)
+        .await
+        .ok();
+}
+
+#[tokio::test]
+async fn a_source_is_due_until_it_is_marked_fetched() {
+    let pool = pool_or_skip!();
+    let name = tag_for("src");
+
+    let id = sqlx::query_scalar::<_, i64>(
+        "insert into sources (name, homepage, rss_url, fetch_every)
+         values ($1, 'https://example.invalid', 'https://example.invalid/feed.xml', '30 minutes')
+         returning id",
+    )
+    .bind(&name)
+    .fetch_one(&pool)
+    .await
+    .expect("insert source");
+
+    let due = sources::due(&pool).await.expect("due");
+    let mine = due
+        .iter()
+        .find(|source| source.id == id)
+        .expect("a never-fetched source is due");
+    assert!(mine.etag.is_none() && mine.last_modified.is_none());
+
+    sources::mark_fetched(
+        &pool,
+        id,
+        Some("\"abc\""),
+        Some("Tue, 01 Sep 2026 09:00:00 GMT"),
+    )
+    .await
+    .expect("mark fetched");
+    assert!(
+        !sources::due(&pool)
+            .await
+            .expect("due after")
+            .iter()
+            .any(|source| source.id == id),
+        "the interval has not elapsed, so it must not be fetched again"
+    );
+
+    sqlx::query("update sources set enabled = false, last_fetched = null where id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("disable source");
+    assert!(
+        !sources::due(&pool)
+            .await
+            .expect("due while disabled")
+            .iter()
+            .any(|source| source.id == id),
+        "a disabled source is never due, however long it has been"
+    );
+    sqlx::query("update sources set enabled = true where id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("re-enable source");
+
+    // a 304 carries no validators; the stored ones must survive
+    sources::mark_fetched(&pool, id, None, None)
+        .await
+        .expect("mark fetched again");
+    let stored = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+        "select etag, last_modified from sources where id = $1",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .expect("read validators");
+    assert_eq!(stored.0.as_deref(), Some("\"abc\""));
+    assert_eq!(stored.1.as_deref(), Some("Tue, 01 Sep 2026 09:00:00 GMT"));
+
+    sqlx::query("delete from sources where id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .ok();
 }
