@@ -181,6 +181,43 @@ pub async fn create(
     Ok(id)
 }
 
+/// one entry from a feed, already sanitized and ready to become a row
+pub struct Incoming {
+    pub title: String,
+    pub url: String,
+    pub summary: Option<String>,
+    pub tags: Vec<String>,
+    pub published_at: OffsetDateTime,
+}
+
+/// `Ok(false)` when the article is already on the board. dedup is the partial
+/// unique index on `canonical_url`, so a second source for the same link is a
+/// no-op rather than an error the worker has to classify
+pub async fn insert_ingested(
+    pool: &PgPool,
+    source_id: i64,
+    item: &Incoming,
+) -> Result<bool, sqlx::Error> {
+    let id = sqlx::query_scalar::<_, i64>(
+        "insert into articles
+             (title, slug, url, canonical_url, summary, source_id, tags, published_at)
+         values ($1, $2, $3, $3, $4, $5, $6, $7)
+         on conflict (canonical_url) where canonical_url is not null do nothing
+         returning id",
+    )
+    .bind(&item.title)
+    .bind(slug(&item.title))
+    .bind(&item.url)
+    .bind(item.summary.as_deref())
+    .bind(source_id)
+    .bind(&item.tags)
+    .bind(item.published_at)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(id.is_some())
+}
+
 pub async fn tags(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar::<_, String>(
         "select distinct unnest(tags) from articles where status = 'published' order by 1",
