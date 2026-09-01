@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 # pinned to an exact rev: pre-1.0 and still moving
 topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "84214ca9e67eaecafb2de4fe11504451d8ecb1f1", features = [
     "tailwind",
@@ -24,6 +24,8 @@ sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio
 dotenvy = "0.15.7"
 argon2 = "0.5.3"
 time = { version = "0.3.55", default-features = false }
+feed-rs = "2.4"
+ureq = "3.3"
 
 [build-dependencies]
 # spelled out separately because default-features = false cannot be shared with [dependencies]
