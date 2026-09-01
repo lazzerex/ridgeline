@@ -1,5 +1,6 @@
 pub mod articles;
 pub mod comments;
+pub mod sources;
 pub mod users;
 pub mod votes;
 
