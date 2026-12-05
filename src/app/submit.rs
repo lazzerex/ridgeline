@@ -1,13 +1,13 @@
 use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     router::{
         content::Form,
         error::{RouterErrorExt, SeeOther, see_other},
         page, query_params, route,
     },
-    view::{attributes, view},
+    view::{View, attributes, view},
 };
 
 use crate::{
@@ -23,13 +23,13 @@ struct SubmitError {
 }
 
 #[page]
-async fn submit_form(cx: &Cx) -> Result {
+async fn submit_form(cx: &Cx) -> Result<impl View> {
     current_user(cx).await?.ok_or_redirect("/login")?;
     let error = query_params::<SubmitError>(cx)
         .ok()
         .and_then(|q| q.error.clone());
 
-    view! {
+    Ok(view! {
         <h1 class="text-2xl font-bold tracking-tight">"Submit"</h1>
         <p class="mt-2 text-sm text-muted-foreground">
             "Share a link, or leave the URL blank to start a text discussion."
@@ -57,7 +57,7 @@ async fn submit_form(cx: &Cx) -> Result {
                 button(attrs: attributes! { type="submit" }, "Submit")
             </div>
         </form>
-    }
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -102,7 +102,7 @@ async fn create_item(cx: &Cx, Form(form): Form<NewItem>) -> Result<SeeOther> {
         return Ok(see_other("/submit?error=empty_body"));
     }
 
-    let pool: &PgPool = app_context(cx);
+    let pool: &PgPool = context(cx);
     let id = articles::create(pool, title, url.as_deref(), body.as_deref(), user.id).await?;
-    Ok(see_other(&format!("/items/{id}?created=1")))
+    Ok(see_other(format!("/items/{id}?created=1")))
 }

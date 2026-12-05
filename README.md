@@ -6,7 +6,7 @@
 
 <p>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024_edition-CE422B?logo=rust&logoColor=white">
-  <img alt="Topcoat" src="https://img.shields.io/badge/Topcoat-v0.5-000000">
+  <img alt="Topcoat" src="https://img.shields.io/badge/Topcoat-v0.12-000000">
   <img alt="Tokio" src="https://img.shields.io/badge/Tokio-async_runtime-0B7261?logo=rust&logoColor=white">
   <img alt="Serde" src="https://img.shields.io/badge/Serde-1.0-9C27B0">
 </p>
@@ -30,7 +30,7 @@ It began as an exercise in how much of Topcoat's surface fits into one small app
 | Layer | Choice |
 | --- | --- |
 | Language | Rust, stable toolchain, 2024 edition |
-| Web framework | Topcoat, pinned to an exact revision |
+| Web framework | Topcoat 0.12 |
 | Async runtime | Tokio |
 | Styling | Tailwind CSS v4, through Topcoat's Tailwind integration |
 | Fonts | Fontsource (Geist), through Topcoat's font pipeline |
@@ -69,7 +69,7 @@ It began as an exercise in how much of Topcoat's surface fits into one small app
 src/main.rs                router assembly and app context
 src/app.rs                 root layout, front page, cookie jar, rate limited layer
 src/app/items.rs           nested layout for /items/*
-src/app/items/id.rs        /items/{item_id}  detail, comments, upvote
+src/app/items/item_id.rs   /items/{item_id}  detail, comments, upvote
 src/app/submit.rs          /submit           form and handler
 src/app/about.rs           /about
 src/app/api/health.rs      /api/health
@@ -84,7 +84,7 @@ render.yaml                deployment configuration
 
 ## Running it
 
-Topcoat is pinned to an exact git revision, so nothing needs to be checked out alongside this repository.
+Topcoat is installed from crates.io via `Cargo.toml`, so nothing needs to be checked out alongside this repository.
 
 ```
 topcoat dev
@@ -116,7 +116,7 @@ The browser check exists because a Topcoat hydration failure is silent: the firs
 
 Deployed on Render as a single instance, described by [`render.yaml`](render.yaml). Two things are easy to get wrong:
 
-- The `topcoat-cli` revision in the build command must match the Topcoat revision in `Cargo.toml`. A mismatch produces an unstyled site rather than a failed build.
+- The `topcoat-cli` version in the build command must match the Topcoat version in `Cargo.toml`. A mismatch produces an unstyled site rather than a failed build.
 - `HOST` must be `0.0.0.0`. Topcoat binds `127.0.0.1` by default, which Render's port scan cannot reach.
 
 Autoscaling must stay off while board state is an in-process mutex, since a second instance would serve a different board.
@@ -131,7 +131,7 @@ Things worth knowing if you read the code or build on it:
 - **Event handler closures must be non-`move` `async` closures**, since `EventHandlerFn` requires `Fn`. Anything a click handler references has to be safe to borrow, which in practice means a `signal` rather than a plain local.
 - **A bare `#[query_params]`**, without `error = ...`, returns a borrowed error that cannot cross `?` into a page's `'static` bounded error type. `.ok()` works for flags that are safe to ignore when malformed.
 - **Signals declared inside a `for` loop** work correctly, including across shard refetches. An earlier debugging session mistook this for a framework limitation; it was a symptom of the hydration scan root issue above.
-- **`asset!()` in a binary crate works** as of the pinned revision. It did not on Topcoat 0.4 with this toolchain, which previously forced the stylesheet and favicon through `include_str!`/`include_bytes!` routes.
+- **`asset!()` in a binary crate works** in Topcoat 0.12. It did not on Topcoat 0.4 with this toolchain, which previously forced the stylesheet and favicon through `include_str!`/`include_bytes!` routes.
 
 Sessions, signed and private cookie jars, and Topcoat's Tower integration are not exercised here yet.
 

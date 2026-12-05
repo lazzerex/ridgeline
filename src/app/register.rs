@@ -1,13 +1,13 @@
 use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     router::{
         content::Form,
         error::{SeeOther, see_other},
         page, query_params, route,
     },
-    view::{attributes, view},
+    view::{View, attributes, view},
 };
 
 use crate::{
@@ -22,12 +22,12 @@ struct RegisterError {
 }
 
 #[page]
-async fn register_form(cx: &Cx) -> Result {
+async fn register_form(cx: &Cx) -> Result<impl View> {
     let error = query_params::<RegisterError>(cx)
         .ok()
         .and_then(|q| q.error.clone());
 
-    view! {
+    Ok(view! {
         <h1 class="text-2xl font-bold tracking-tight">"Create an account"</h1>
         <p class="mt-2 text-sm text-muted-foreground">
             "Already have one? " <a href="/login" class="underline underline-offset-2">"Sign in"</a> "."
@@ -66,7 +66,7 @@ async fn register_form(cx: &Cx) -> Result {
                 button(attrs: attributes! { type="submit" }, "Create account")
             </div>
         </form>
-    }
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -84,7 +84,6 @@ async fn create_account(cx: &Cx, Form(form): Form<NewUser>) -> Result<SeeOther> 
     if !(2..=32).contains(&username.chars().count()) {
         return Ok(see_other("/register?error=username"));
     }
-    // deliberately shallow: the only authority on deliverability is sending mail
     if !email.contains('@') || email.len() > 254 {
         return Ok(see_other("/register?error=email"));
     }
@@ -96,7 +95,7 @@ async fn create_account(cx: &Cx, Form(form): Form<NewUser>) -> Result<SeeOther> 
         return Ok(see_other("/register?error=password"));
     };
 
-    let pool: &PgPool = app_context(cx);
+    let pool: &PgPool = context(cx);
     let user = match users::create(pool, username, email, &password_hash).await {
         Ok(user) => user,
         Err(CreateError::Taken) => return Ok(see_other("/register?error=taken")),

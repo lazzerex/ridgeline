@@ -1,14 +1,15 @@
 use topcoat::{
     Result,
+    context::Cx,
     router::page,
-    view::{attributes, view},
+    view::{View, attributes, view},
 };
 
 use crate::components::card::{card, card_content, card_header, card_title};
 
 #[page]
-async fn about() -> Result {
-    view! {
+async fn about(cx: &Cx) -> Result<impl View> {
+    Ok(view! {
         <h1 class="text-2xl font-bold tracking-tight">"About"</h1>
 
         card(
@@ -41,5 +42,5 @@ async fn about() -> Result {
                 </ul>
             )
         )
-    }
+    })
 }

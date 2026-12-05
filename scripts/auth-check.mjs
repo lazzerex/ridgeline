@@ -33,8 +33,6 @@ const send = (method, params = {}) => {
 };
 const evaluate = async (e) =>
   (await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true })).result.value;
-/// polls instead of sleeping: every page makes several round trips to the
-/// database before it renders, so a fixed wait is a coin toss
 const waitForRender = async () => {
   for (let i = 0; i < 100; i++) {
     const ready = await evaluate(
@@ -54,8 +52,6 @@ const submitForm = async () => {
 const { targetId } = await send("Target.createTarget", { url: "about:blank" });
 ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
 await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable");
-// own rate-limit bucket: without a forwarded-for every local client shares one,
-// and a suite run just before this one would leave nothing to register with
 await send("Network.setExtraHTTPHeaders", {
   headers: { "X-Forwarded-For": `198.51.100.${2 + Math.floor(Math.random() * 200)}` },
 });
@@ -120,7 +116,6 @@ await evaluate(`(() => {
 await waitForRender();
 check("login with correct password works", (await nav()).includes(user));
 
-// votes are POSTs on the shared rate-limit bucket, so spend a fresh address
 await send("Network.setExtraHTTPHeaders", {
   headers: { "X-Forwarded-For": `198.51.100.${2 + Math.floor(Math.random() * 200)}` },
 });
@@ -144,7 +139,6 @@ check("upvoting raises the score", await waitForScore(before + 1), `${before} ->
 
 await goto(`${BASE}/`);
 check("the vote survives a reload", (await scoreOf()) === before + 1, `expected ${before + 1}, got ${await scoreOf()}`);
-// the voted style must survive a reload, not just hydration
 check(
   "the button reads as voted after a reload",
   (await evaluate(`document.querySelector('${upvote}').dataset.voted`)) === "true",

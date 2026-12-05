@@ -11,19 +11,19 @@ use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
     asset::{Asset, asset},
-    context::{Cx, CxBuilder, app_context, memoize},
+    context::{Cx, context, memoize},
     cookie::{Cookie, Cookies, SameSite, cookies, time::Duration},
     font::fontsource::fontsource_font,
     icon::icon,
     router::{
-        Body, Method, Next, StatusCode,
+        Body, Method, Next, Slot, StatusCode,
         error::{NotFoundError, too_many_requests, unauthorized},
         layer, layout, not_found, page, query_params,
         request::{headers, method, uri},
         response::Response,
     },
-    runtime::{Event, procedure, shard},
-    view::{attributes, class, view},
+    runtime::{Event, procedure, shard, signal},
+    view::{View, attributes, class, component, error_boundary, view},
 };
 
 use crate::{
@@ -37,32 +37,27 @@ use crate::{
     content::{domain_of, time_ago},
     rate_limit::{RateLimiter, client_key},
     repo::{
-        articles::{self, Cursor},
+        articles::{self, Article, Cursor},
         votes,
     },
 };
 
 topcoat::icon::iconify::include!("feather");
 
-// module_router misses procedures, shards and explicit-path routes; main adds .discover()
 pub fn router() -> topcoat::router::RouterBuilder {
     topcoat::router::module_router!()
 }
 
-// without a catch-all, unmatched urls skip root_layout
 not_found!("/");
 
 const FAVICON: Asset = asset!("./assets/favicon.svg");
 
-// voted state rides a data attribute so the class list can stay static
 pub(crate) const VOTE_BUTTON: &str = "text-muted-foreground hover:text-foreground \
     active:scale-[0.97] transition-[color,background-color,transform] duration-150 \
     data-[voted=true]:animate-vote-pop";
 pub(crate) const VOTE_UP_TINT: &str = "data-[voted=true]:text-primary";
 pub(crate) const VOTE_DOWN_TINT: &str = "data-[voted=true]:text-destructive";
 
-/// CookieStore::commit writes with no Path, so a cookie set in a procedure
-/// would scope itself to /_topcoat/procedures/... and never come back
 fn jar(cx: &Cx) -> impl Cookies {
     cookies(cx)
         .default_path("/")
@@ -94,13 +89,12 @@ async fn toggle_theme(cx: &Cx) -> Result<String> {
     Ok(next.to_owned())
 }
 
-// one layer, because discovered layers must have unique paths and this is the root
 #[layer]
-async fn request_layer(cx: &mut CxBuilder, body: Body, next: Next<'_>) -> Result<Response> {
+async fn request_layer(cx: &Cx, body: Body, next: Next<'_>) -> Result<Response> {
     let start = std::time::Instant::now();
 
     if !matches!(*method(cx), Method::GET | Method::HEAD | Method::OPTIONS) {
-        let limiter: &RateLimiter = app_context(cx);
+        let limiter: &RateLimiter = context(cx);
         let forwarded = headers(cx)
             .get("x-forwarded-for")
             .and_then(|value| value.to_str().ok());
@@ -115,25 +109,16 @@ async fn request_layer(cx: &mut CxBuilder, body: Body, next: Next<'_>) -> Result
 }
 
 #[layout]
-async fn root_layout(cx: &Cx, slot: Result) -> Result {
+async fn root_layout(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let path = uri(cx).path();
     let dark = *theme(cx) == "dark";
     let reading = path.starts_with("/items/");
     let viewer = current_user(cx).await?;
 
-    let content = match slot {
-        Err(error) if error.downcast_ref::<NotFoundError>().is_some() => view! {
-            (StatusCode::NOT_FOUND)
-            <div class="py-24 text-center">
-                <h1 class="text-2xl font-bold tracking-tight">"404"</h1>
-                <p class="mt-2 text-muted-foreground">"That page doesn't exist."</p>
-                <a href="/" class="mt-4 inline-block underline underline-offset-2">"Back to the board"</a>
-            </div>
-        },
-        content => content,
-    }?;
+    let dark_signal = signal(cx, || dark);
+    let progress = signal(cx, || 0.0);
 
-    view! {
+    Ok(view! {
         <!DOCTYPE html>
 
         <html lang="en">
@@ -153,10 +138,6 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                 topcoat::runtime::script()
             </head>
             <body>
-                // runtime only hydrates inside body; a signal declared outside it kills the whole page
-                signal dark_signal = dark ;
-                signal progress = 0.0;
-
                 <div :class=$(if dark_signal.get() { "dark" } else { "" })>
                 <div
                     class="flex min-h-screen flex-col bg-background font-sans text-foreground antialiased transition-colors duration-300"
@@ -231,7 +212,23 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                         </div>
                     </header>
                     <main class="mx-auto w-full max-w-2xl flex-1 px-4 py-8">
-                        (content)
+                        error_boundary(
+                            fallback: |error| {
+                                if error.downcast_ref::<NotFoundError>().is_none() {
+                                    return Err(error);
+                                }
+
+                                Ok(view! {
+                                    (StatusCode::NOT_FOUND)
+                                    <div class="py-24 text-center">
+                                        <h1 class="text-2xl font-bold tracking-tight">"404"</h1>
+                                        <p class="mt-2 text-muted-foreground">"That page doesn't exist."</p>
+                                        <a href="/" class="mt-4 inline-block underline underline-offset-2">"Back to the board"</a>
+                                    </div>
+                                })
+                            },
+                            (slot)
+                        )
                     </main>
                     <footer class="border-t border-border py-4 text-center text-xs text-muted-foreground transition-colors duration-300">
                         "Built with " <a href="https://github.com/tokio-rs/topcoat" class="underline underline-offset-2 transition-colors hover:text-foreground">"Topcoat"</a> ". Source: " <a href="https://github.com/tokio-rs/topcoat" class="underline underline-offset-2 transition-colors hover:text-foreground">"tokio-rs/topcoat"</a> "."
@@ -240,7 +237,7 @@ async fn root_layout(cx: &Cx, slot: Result) -> Result {
                 </div>
             </body>
         </html>
-    }
+    })
 }
 
 #[query_params(error = redirect("?"))]
@@ -249,23 +246,21 @@ struct BoardQuery {
     after: Option<String>,
 }
 
-/// one screen of the ranked list; the front page is unbounded without it
 const PAGE: i64 = 30;
 
 #[page]
-async fn home(cx: &Cx) -> Result {
+async fn home(cx: &Cx) -> Result<impl View> {
     let query = query_params::<BoardQuery>(cx)?;
     let active_tag = query.tag.clone().unwrap_or_default();
     let after = query.after.clone().unwrap_or_default();
-    let pool: &PgPool = app_context(cx);
+    let pool: &PgPool = context(cx);
     let tags = articles::tags(pool).await?;
     let (total_items, total_comments) = articles::totals(pool).await?;
 
-    view! {
-        // the box shows every keystroke; the shard only sees where typing stopped
-        signal typed = String::new();
-        signal search = String::new();
+    let typed = signal(cx, String::new);
+    let search = signal(cx, String::new);
 
+    Ok(view! {
         <p class="mb-1 text-sm text-muted-foreground">
             "Links and discussion about Topcoat and the Rust web ecosystem, ranked by score."
         </p>
@@ -305,7 +300,6 @@ async fn home(cx: &Cx) -> Result {
                         type="search"
                         placeholder="rust, tailwind, dogfooding..."
                         :value=$(typed.get())
-                        // no timers in the vocabulary, so the debounce is raw
                         @input=$(|e: Event| {
                             let _debounce = raw!(
                                 "(clearTimeout(globalThis.__ridgelineSearch), \
@@ -321,16 +315,14 @@ async fn home(cx: &Cx) -> Result {
         </div>
 
         front_page_items(query: $(search.get()), tag: $(active_tag.clone()), after: $(after.clone()))
-    }
+    })
 }
 
 #[shard]
-async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) -> Result {
-    let pool: &PgPool = app_context(cx);
+async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) -> Result<impl View> {
+    let pool: &PgPool = context(cx);
     let needle = query.trim();
     let viewer = current_user(cx).await?;
-    // a search reorders the list, so a cursor into the ranked order no longer
-    // points anywhere meaningful
     let cursor = needle.is_empty().then(|| Cursor::parse(&after)).flatten();
     let filter = (!tag.is_empty()).then_some(tag.as_str());
     let viewer_id = viewer.as_ref().map(|user| user.id);
@@ -338,7 +330,6 @@ async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) ->
     let (items, resume_at) = if needle.is_empty() {
         let mut rows = articles::list(pool, filter, viewer_id, cursor, PAGE + 1).await?;
 
-        // one row past the page, so there is no count query over a growing table
         let overflowed = i64::try_from(rows.len()).unwrap_or(i64::MAX) > PAGE;
         if overflowed {
             rows.truncate(usize::try_from(PAGE).unwrap_or(usize::MAX));
@@ -361,89 +352,101 @@ async fn front_page_items(cx: &Cx, query: String, tag: String, after: String) ->
     });
     let signed_in = viewer.is_some();
 
-    view! {
+    Ok(view! {
         if items.is_empty() {
             <p class="text-sm text-muted-foreground">"No items match that search."</p>
         }
         <ol class="flex flex-col">
+            #[key(item.id)]
             for (index, item) in items.into_iter().enumerate() {
-                let comment_count = item.comment_count;
-                let target = item.url.clone().unwrap_or_else(|| format!("/items/{}", item.id));
-                let delay_ms = index.min(8) * 40;
-
-                signal item_id = item.id as f64 ;
-                signal score = item.score ;
-                signal my_vote = f64::from(item.my_vote);
-
-                <li
-                    class="flex gap-3 border-b border-border py-3 last:border-b-0 animate-fade-in-up"
-                    style=(format!("animation-delay: {delay_ms}ms"))
-                >
-                    <div class="flex w-6 shrink-0 flex-col items-center pt-0.5">
-                        if signed_in {
-                            <button
-                                aria-label="Upvote"
-                                :data-voted=$(if my_vote.get() > 0.0 { "true" } else { "false" })
-                                class=(class!(VOTE_BUTTON, VOTE_UP_TINT))
-                                @click=$(async |_e| {
-                                    let next = if my_vote.get() > 0.0 { 0.0 } else { 1.0 };
-                                    score.set(vote_item(item_id.get(), 1.0).await);
-                                    my_vote.set(next);
-                                })
-                            >
-                                icon(data: feather::CHEVRON_UP, size: 16)
-                            </button>
-                            <span class="text-xs tabular-nums text-muted-foreground">$(score.get())</span>
-                            <button
-                                aria-label="Downvote"
-                                :data-voted=$(if my_vote.get() < 0.0 { "true" } else { "false" })
-                                class=(class!(VOTE_BUTTON, VOTE_DOWN_TINT))
-                                @click=$(async |_e| {
-                                    let next = if my_vote.get() < 0.0 { 0.0 } else { -1.0 };
-                                    score.set(vote_item(item_id.get(), -1.0).await);
-                                    my_vote.set(next);
-                                })
-                            >
-                                icon(data: feather::CHEVRON_DOWN, size: 16)
-                            </button>
-                        } else {
-                            // signed out: a link, not a control that would be refused
-                            <a href="/login" aria-label="Sign in to vote" class=(VOTE_BUTTON)>
-                                icon(data: feather::CHEVRON_UP, size: 16)
-                            </a>
-                            <span class="text-xs tabular-nums text-muted-foreground">$(score.get())</span>
-                        }
-                    </div>
-                    <div class="min-w-0">
-                        <span class="mr-1 text-xs tabular-nums text-muted-foreground">(format!("{}.", index + 1))</span>
-                        <a href=(target) class="font-medium hover:underline">(item.title.clone())</a>
-                        match item.url.as_deref().map(domain_of) {
-                            Some(domain) => <span class="ml-1 text-xs text-muted-foreground">"(" (domain) ")"</span>,
-                            None => "",
-                        }
-                        <p class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                            avatar(name: item.author.clone())
-                            (item.author.clone()) " - " (time_ago(item.published_at)) " - "
-                            <a href=(format!("/items/{}", item.id)) class="hover:underline">(comment_count.to_string()) " comments"</a>
-                        </p>
-                    </div>
-                </li>
+                front_page_row(item: item, index: index, signed_in: signed_in)
             }
         </ol>
 
         match next {
-            // a link, so the page is bookmarkable and back is the previous page
             Some(href) => <a
                 href=(href)
                 class="mt-4 inline-block text-sm text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
             >"More"</a>,
             None => "",
         }
-    }
+    })
 }
 
-/// returns the score after the vote; the same direction twice clears it,
-/// which is the rule the caller's optimistic update mirrors
+#[component]
+async fn front_page_row(
+    cx: &Cx,
+    item: Article,
+    index: usize,
+    signed_in: bool,
+) -> Result<impl View> {
+    let comment_count = item.comment_count;
+    let target = item
+        .url
+        .clone()
+        .unwrap_or_else(|| format!("/items/{}", item.id));
+    let delay_ms = index.min(8) * 40;
+
+    let id_signal = signal(cx, || item.id as f64);
+    let score = signal(cx, || item.score);
+    let my_vote = signal(cx, || f64::from(item.my_vote));
+
+    Ok(view! {
+        <li
+            class="flex gap-3 border-b border-border py-3 last:border-b-0 animate-fade-in-up"
+            style=(format!("animation-delay: {delay_ms}ms"))
+        >
+            <div class="flex w-6 shrink-0 flex-col items-center pt-0.5">
+                if signed_in {
+                    <button
+                        aria-label="Upvote"
+                        :data-voted=$(if my_vote.get() > 0.0 { "true" } else { "false" })
+                        class=(class!(VOTE_BUTTON, VOTE_UP_TINT))
+                        @click=$(async |_e| {
+                            let next = if my_vote.get() > 0.0 { 0.0 } else { 1.0 };
+                            score.set(vote_item(id_signal.get(), 1.0).await);
+                            my_vote.set(next);
+                        })
+                    >
+                        icon(data: feather::CHEVRON_UP, size: 16)
+                    </button>
+                    <span class="text-xs tabular-nums text-muted-foreground">$(score.get())</span>
+                    <button
+                        aria-label="Downvote"
+                        :data-voted=$(if my_vote.get() < 0.0 { "true" } else { "false" })
+                        class=(class!(VOTE_BUTTON, VOTE_DOWN_TINT))
+                        @click=$(async |_e| {
+                            let next = if my_vote.get() < 0.0 { 0.0 } else { -1.0 };
+                            score.set(vote_item(id_signal.get(), -1.0).await);
+                            my_vote.set(next);
+                        })
+                    >
+                        icon(data: feather::CHEVRON_DOWN, size: 16)
+                    </button>
+                } else {
+                    <a href="/login" aria-label="Sign in to vote" class=(VOTE_BUTTON)>
+                        icon(data: feather::CHEVRON_UP, size: 16)
+                    </a>
+                    <span class="text-xs tabular-nums text-muted-foreground">$(score.get())</span>
+                }
+            </div>
+            <div class="min-w-0">
+                <span class="mr-1 text-xs tabular-nums text-muted-foreground">(format!("{}.", index + 1))</span>
+                <a href=(target) class="font-medium hover:underline">(item.title.clone())</a>
+                match item.url.as_deref().map(domain_of) {
+                    Some(domain) => <span class="ml-1 text-xs text-muted-foreground">"(" (domain) ")"</span>,
+                    None => "",
+                }
+                <p class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    avatar(name: item.author.clone())
+                    (item.author.clone()) " - " (time_ago(item.published_at)) " - "
+                    <a href=(format!("/items/{}", item.id)) class="hover:underline">(comment_count.to_string()) " comments"</a>
+                </p>
+            </div>
+        </li>
+    })
+}
+
 #[procedure]
 pub(crate) async fn vote_item(cx: &Cx, item_id: f64, value: f64) -> Result<f64> {
     #[expect(clippy::cast_possible_truncation)]
@@ -453,7 +456,7 @@ pub(crate) async fn vote_item(cx: &Cx, item_id: f64, value: f64) -> Result<f64> 
     };
 
     let direction: i16 = if value > 0.0 { 1 } else { -1 };
-    let pool: &PgPool = app_context(cx);
+    let pool: &PgPool = context(cx);
     Ok(votes::cast(pool, user.id, id, direction)
         .await?
         .unwrap_or(0.0))

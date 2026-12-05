@@ -6,8 +6,7 @@ publish = false
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
-# pinned to an exact rev: pre-1.0 and still moving
-topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "84214ca9e67eaecafb2de4fe11504451d8ecb1f1", features = [
+topcoat = { version = "0.12.1", features = [
     "tailwind",
     "ui",
     "font-fontsource",
@@ -16,10 +15,6 @@ topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "84214ca9e67e
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 serde = { version = "1", features = ["derive"] }
 ammonia = "4"
-# "macros" is on for derive(FromRow) and migrate!, neither of which touches a
-# database at build time. the checked query!/query_as! macros are deliberately
-# not used, so there is no generated cache to commit and no DATABASE_URL needed
-# to build. src/repo/tests.rs verifies the SQL against a real database instead.
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "time", "migrate"] }
 dotenvy = "0.15.7"
 argon2 = "0.5.3"
@@ -28,8 +23,7 @@ feed-rs = "2.4"
 ureq = "3.3"
 
 [build-dependencies]
-# spelled out separately because default-features = false cannot be shared with [dependencies]
-topcoat = { git = "https://github.com/tokio-rs/topcoat.git", rev = "84214ca9e67eaecafb2de4fe11504451d8ecb1f1", default-features = false, features = [
+topcoat = { version = "0.12.1", default-features = false, features = [
     "tailwind",
     "icon-iconify",
 ] }

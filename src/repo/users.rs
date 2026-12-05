@@ -5,13 +5,10 @@ use time::OffsetDateTime;
 pub struct User {
     pub id: i64,
     pub username: String,
-    // allow, not expect: the tests read it and the binary does not, so an
-    // expectation is unfulfilled either way. 2.8 reads it
     #[allow(dead_code)]
     pub role: String,
 }
 
-/// separates a taken name from a real failure, so the caller can show a form error
 pub enum CreateError {
     Taken,
     Database(sqlx::Error),
@@ -94,7 +91,6 @@ pub async fn insert_session(
     Ok(())
 }
 
-/// an expired row is treated as absent, so a stale token cannot authenticate
 pub async fn find_by_session(
     pool: &PgPool,
     token_hash: &[u8],

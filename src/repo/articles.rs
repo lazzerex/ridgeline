@@ -12,7 +12,6 @@ pub struct Article {
     pub score: f64,
     pub comment_count: i32,
     pub published_at: OffsetDateTime,
-    /// 1, -1, or 0 for a visitor who has not voted or is not signed in
     pub my_vote: i16,
 }
 
@@ -25,8 +24,6 @@ impl Article {
     }
 }
 
-/// a row's position in the ranked ordering, carried in the url so a page is
-/// bookmarkable and the back button is the previous page
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cursor {
     pub score: f64,
@@ -49,9 +46,6 @@ impl std::fmt::Display for Cursor {
     }
 }
 
-// written out rather than composed: sqlx only accepts literal sql, which is
-// what keeps a bound value from becoming part of the query. the viewer's vote
-// is a join, not a query per row
 pub async fn list(
     pool: &PgPool,
     tag: Option<&str>,
@@ -59,8 +53,6 @@ pub async fn list(
     after: Option<Cursor>,
     limit: i64,
 ) -> Result<Vec<Article>, sqlx::Error> {
-    // the row comparison walks articles_ranked, which is total, so no row can
-    // be skipped or served twice
     sqlx::query_as::<_, Article>(
         "select a.id, a.title, a.url, a.body, a.tags, a.score, a.comment_count, a.published_at,
                 coalesce(u.username::text, s.name, 'unknown') as author,
@@ -84,9 +76,6 @@ pub async fn list(
     .await
 }
 
-/// its own query because sqlx takes literal sql and the order clause differs.
-/// tags are matched separately: `array_to_string` is stable, not immutable, so
-/// they cannot join the generated `search_vector`. a tag-only match ranks 0.
 pub async fn search(
     pool: &PgPool,
     tag: Option<&str>,
@@ -152,8 +141,6 @@ pub async fn create(
         Vec::new()
     };
 
-    // the submitter's upvote is a real row, so unvoting it has something to
-    // subtract from
     let mut tx = pool.begin().await?;
 
     let id = sqlx::query_scalar::<_, i64>(
@@ -181,7 +168,6 @@ pub async fn create(
     Ok(id)
 }
 
-/// one entry from a feed, already sanitized and ready to become a row
 pub struct Incoming {
     pub title: String,
     pub url: String,
@@ -190,9 +176,6 @@ pub struct Incoming {
     pub published_at: OffsetDateTime,
 }
 
-/// `Ok(false)` when the article is already on the board. dedup is the partial
-/// unique index on `canonical_url`, so a second source for the same link is a
-/// no-op rather than an error the worker has to classify
 pub async fn insert_ingested(
     pool: &PgPool,
     source_id: i64,
@@ -236,7 +219,6 @@ pub async fn totals(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
     .await
 }
 
-/// the id resolves the row, so the slug only needs to be readable and unique
 fn slug(title: &str) -> String {
     let stem: String = title
         .chars()

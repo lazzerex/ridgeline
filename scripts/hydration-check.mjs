@@ -1,15 +1,3 @@
-// Browser regression gate for Topcoat hydration.
-//
-// A hydration failure in this app is silent: the first bad signal reference
-// throws mid-treewalk and every interactive feature after it stops working,
-// while the server-rendered HTML still looks correct. Route-level checks cannot
-// see that, so this drives a real browser over the DevTools protocol and fails
-// on any console error.
-//
-// Zero dependencies: Node 22 has a native WebSocket client, and Edge speaks CDP.
-//
-//   node scripts/hydration-check.mjs [baseUrl]
-
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -70,7 +58,6 @@ class Session {
     });
   }
 
-  // Returns the value of `expression`, which may be an async IIFE.
   async evaluate(expression) {
     const { result, exceptionDetails } = await this.send("Runtime.evaluate", {
       expression,
@@ -84,8 +71,6 @@ class Session {
   async goto(url) {
     this.consoleErrors.length = 0;
     await this.send("Page.navigate", { url });
-    // Poll for the runtime's own readiness rather than the load event: hydration
-    // runs after load, and a fixed sleep either flakes or wastes time.
     for (let i = 0; i < 60; i++) {
       const ready = await this.evaluate("document.readyState === 'complete'").catch(() => false);
       if (ready) break;
@@ -147,8 +132,6 @@ async function main() {
     await session.send("Page.enable");
     await session.send("Runtime.enable");
     await session.send("Network.enable");
-    // own rate-limit bucket: upvotes are POSTs, and without a forwarded-for
-    // every local client shares one bucket with the other suites
     await session.send("Network.setExtraHTTPHeaders", {
       headers: { "X-Forwarded-For": `198.51.100.${2 + Math.floor(Math.random() * 200)}` },
     });
@@ -176,7 +159,6 @@ async function main() {
       ? pass("theme toggle flips the dark class")
       : fail("theme toggle flips the dark class", `stayed ${themeBefore}`);
 
-    // this suite is anonymous; the vote cycle lives in auth-check.mjs
     const anonVote = await session.evaluate(`(() => {
       const button = document.querySelector('ol li button[aria-label="Upvote"]');
       const link = document.querySelector('ol li a[aria-label="Sign in to vote"]');
@@ -186,7 +168,6 @@ async function main() {
       ? pass("anonymous front page offers a sign-in link in place of voting")
       : fail("anonymous front page offers a sign-in link in place of voting");
 
-    // a burst of keystrokes must cost one request, not one each
     const rowsBefore = await session.evaluate("document.querySelectorAll('ol li').length");
     session.shardRequests.length = 0;
     await session.evaluate(`(() => {
@@ -199,7 +180,7 @@ async function main() {
     })()`);
     await sleep(1200);
     const rowsAfter = await session.evaluate("document.querySelectorAll('ol li').length");
-    const refetches = session.shardRequests.filter((url) => url.includes("/_topcoat/shards")).length;
+    const refetches = session.shardRequests.filter((url) => url.includes("/_topcoat/runtime/shards")).length;
     refetches === 1
       ? pass("five keystrokes cost one shard request")
       : fail("five keystrokes cost one shard request", `${refetches} requests`);

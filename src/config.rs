@@ -1,5 +1,3 @@
-/// the public origin. behind a proxy the `Host` header is whatever the client
-/// sent and carries no scheme, so absolute links are configured, not derived
 pub struct BaseUrl(String);
 
 impl BaseUrl {
@@ -20,7 +18,6 @@ mod tests {
 
     #[test]
     fn a_trailing_slash_never_reaches_a_link() {
-        // SAFETY: single-threaded test, and no other test reads this variable
         unsafe { std::env::set_var("PUBLIC_BASE_URL", "https://example.com/") };
         assert_eq!(BaseUrl::from_env().as_str(), "https://example.com");
         unsafe { std::env::remove_var("PUBLIC_BASE_URL") };

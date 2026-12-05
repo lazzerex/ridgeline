@@ -1,13 +1,13 @@
-// hand-written, not from the topcoat ui registry
 use topcoat::{
     Result,
-    view::{Attributes, class, component, view},
+    context::Cx,
+    view::{Attributes, View, class, component, view},
 };
 
 use crate::content::avatar_color;
 
 #[component]
-pub async fn avatar(name: String, #[default] mut attrs: Attributes) -> Result {
+pub async fn avatar(cx: &Cx, name: String, #[default] mut attrs: Attributes) -> Result<impl View> {
     let initial = name
         .chars()
         .next()
@@ -15,7 +15,7 @@ pub async fn avatar(name: String, #[default] mut attrs: Attributes) -> Result {
         .to_uppercase()
         .to_string();
 
-    view! {
+    Ok(view! {
         <span
             class=(class!(
                 "inline-flex size-4 shrink-0 items-center justify-center rounded-full \
@@ -28,5 +28,5 @@ pub async fn avatar(name: String, #[default] mut attrs: Attributes) -> Result {
         >
             (initial)
         </span>
-    }
+    })
 }

@@ -9,7 +9,6 @@ pub struct Source {
     pub last_modified: Option<String>,
 }
 
-/// enabled feeds whose interval has elapsed, oldest first
 pub async fn due(pool: &PgPool) -> Result<Vec<Source>, sqlx::Error> {
     sqlx::query_as::<_, Source>(
         "select id, name, rss_url, etag, last_modified
@@ -23,7 +22,6 @@ pub async fn due(pool: &PgPool) -> Result<Vec<Source>, sqlx::Error> {
     .await
 }
 
-/// a 304 carries no validators, so the stored ones are kept rather than cleared
 pub async fn mark_fetched(
     pool: &PgPool,
     id: i64,

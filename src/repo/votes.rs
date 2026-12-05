@@ -1,10 +1,5 @@
 use sqlx::postgres::PgPool;
 
-/// `value` is 1 or -1; casting the same value again clears the vote. Returns
-/// the score afterwards, or `None` if there is no such article.
-///
-/// locks the article first, then sums the rows rather than applying a delta,
-/// so a concurrent voter cannot leave the stored score behind the votes
 pub async fn cast(
     pool: &PgPool,
     user_id: i64,

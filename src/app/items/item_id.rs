@@ -1,14 +1,15 @@
 use sqlx::postgres::PgPool;
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     icon::icon,
     router::{
         content::Form,
         error::{RouterErrorExt, SeeOther, see_other},
-        page, path_param, query_params, route,
+        module_param, page, query_params, route,
     },
-    view::{attributes, class, view},
+    runtime::signal,
+    view::{View, attributes, class, view},
 };
 
 use crate::{
@@ -27,8 +28,7 @@ use crate::{
 
 topcoat::icon::iconify::include!("feather");
 
-// overrides the id module's segment, so this serves /items/{item_id}
-path_param!(item_id: i64, error = not_found);
+module_param!(item_id: i64 else not_found);
 
 #[query_params]
 struct ItemError {
@@ -37,9 +37,9 @@ struct ItemError {
 }
 
 #[page]
-async fn item_detail(cx: &Cx) -> Result {
-    let item_id = *path_param::<ItemId>(cx)?;
-    let pool: &PgPool = app_context(cx);
+async fn item_detail(cx: &Cx) -> Result<impl View> {
+    let item_id = *item_id(cx)?;
+    let pool: &PgPool = context(cx);
     let viewer = current_user(cx).await?;
     let item = articles::get(pool, item_id, viewer.as_ref().map(|user| user.id))
         .await?
@@ -51,11 +51,11 @@ async fn item_detail(cx: &Cx) -> Result {
     let error = query.as_ref().and_then(|q| q.error.clone());
     let just_created = query.as_ref().is_some_and(|q| q.created.is_some());
 
-    view! {
-        signal item_id = item_id as f64 ;
-        signal score = item.score ;
-        signal my_vote = f64::from(item.my_vote);
+    let id_signal = signal(cx, || item_id as f64);
+    let score = signal(cx, || item.score);
+    let my_vote = signal(cx, || f64::from(item.my_vote));
 
+    Ok(view! {
         if just_created {
             <div class="mb-4 animate-fade-in-down rounded-lg border border-border bg-foreground/5 px-4 py-3 text-sm">
                 "Submitted! Thanks for sharing."
@@ -72,7 +72,7 @@ async fn item_detail(cx: &Cx) -> Result {
                         class=(class!("inline-flex items-center gap-1", VOTE_BUTTON, VOTE_UP_TINT))
                         @click=$(async |_e| {
                             let next = if my_vote.get() > 0.0 { 0.0 } else { 1.0 };
-                            score.set(vote_item(item_id.get(), 1.0).await);
+                            score.set(vote_item(id_signal.get(), 1.0).await);
                             my_vote.set(next);
                         })
                     >
@@ -85,7 +85,7 @@ async fn item_detail(cx: &Cx) -> Result {
                         class=(class!("inline-flex items-center gap-1", VOTE_BUTTON, VOTE_DOWN_TINT))
                         @click=$(async |_e| {
                             let next = if my_vote.get() < 0.0 { 0.0 } else { -1.0 };
-                            score.set(vote_item(item_id.get(), -1.0).await);
+                            score.set(vote_item(id_signal.get(), -1.0).await);
                             my_vote.set(next);
                         })
                     >
@@ -126,7 +126,6 @@ async fn item_detail(cx: &Cx) -> Result {
                 _ => "",
             }
 
-            // posts top-level only; the renderer handles arbitrary nesting
             match viewer {
                 Some(_) => <form method="post" class="mt-4 flex flex-col gap-2">
                     label(attrs: attributes! { for="comment-body" }, "Comment")
@@ -145,7 +144,7 @@ async fn item_detail(cx: &Cx) -> Result {
                 (render_comments(cx, &comments, None).await?)
             </div>
         </section>
-    }
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -155,23 +154,23 @@ struct NewComment {
 
 #[route(POST)]
 async fn add_comment(cx: &Cx, Form(form): Form<NewComment>) -> Result<SeeOther> {
-    let item_id = *path_param::<ItemId>(cx)?;
+    let item_id = *item_id(cx)?;
     let Some(user) = current_user(cx).await? else {
         return Ok(see_other("/login"));
     };
 
     if form.body.trim().is_empty() {
-        return Ok(see_other(&format!(
+        return Ok(see_other(format!(
             "/items/{item_id}?error=empty_comment#comments"
         )));
     }
     if over_limit(&form.body, MAX_BODY) {
-        return Ok(see_other(&format!(
+        return Ok(see_other(format!(
             "/items/{item_id}?error=too_long#comments"
         )));
     }
 
-    let pool: &PgPool = app_context(cx);
+    let pool: &PgPool = context(cx);
     comments::create(pool, item_id, user.id, None, form.body.trim()).await?;
-    Ok(see_other(&format!("/items/{item_id}#comments")))
+    Ok(see_other(format!("/items/{item_id}#comments")))
 }

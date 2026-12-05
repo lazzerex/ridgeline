@@ -10,9 +10,9 @@ mod repo;
 
 use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
-    cookie::RouterBuilderCookieExt,
+    cookie::CookieLayer,
     router::RouterBuilderDiscoverExt,
-    session::{RouterBuilderSessionExt, SessionConfig},
+    runtime::RuntimeLayer,
 };
 
 use config::BaseUrl;
@@ -34,15 +34,15 @@ async fn main() {
 
     let router = app::router()
         .discover()
-        .cookies()
-        .sessions(SessionConfig::default())
+        .with(RateLimiter::new())
+        .with(BaseUrl::from_env())
+        .with(pool)
         .assets(AssetBundle::load().expect(
             "asset bundle not found; run `topcoat asset bundle` after building, or the \
              stylesheet and favicon will be missing",
         ))
-        .app_context(RateLimiter::new())
-        .app_context(BaseUrl::from_env())
-        .app_context(pool)
+        .layer(CookieLayer::new())
+        .layer(RuntimeLayer::new())
         .build();
 
     topcoat::start(router)
