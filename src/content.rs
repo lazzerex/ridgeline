@@ -2,12 +2,11 @@ use time::OffsetDateTime;
 use topcoat::{
     Result,
     context::Cx,
-    view::{NodeViewParts, PartsWriter, View, view},
+    view::{BoxView, NodeViewParts, PartsWriter, ViewExt, view},
 };
 
 use crate::{components::avatar::avatar, repo::comments::Comment};
 
-/// same author always maps to the same hue
 pub fn avatar_color(author: &str) -> String {
     let hash = author.bytes().fold(5381u32, |h, b| {
         h.wrapping_mul(33).wrapping_add(u32::from(b))
@@ -19,12 +18,10 @@ pub const MAX_TITLE: usize = 300;
 pub const MAX_URL: usize = 2048;
 pub const MAX_BODY: usize = 20_000;
 
-/// chars, not bytes, so limits mean the same in every alphabet
 pub fn over_limit(value: &str, max: usize) -> bool {
     value.chars().count() > max
 }
 
-/// http/https only; anything else becomes an executable href
 pub fn sanitize_url(input: &str) -> Option<String> {
     let url = input.trim();
     let (scheme, rest) = url.split_once("://")?;
@@ -62,17 +59,14 @@ pub fn time_ago(at: OffsetDateTime) -> String {
     }
 }
 
-/// user-authored markdown, rendered to sanitized html
 pub struct Markdown<'a>(pub &'a str);
 
 impl NodeViewParts for Markdown<'_> {
     fn into_view_parts(self, _cx: &Cx, parts: &mut PartsWriter<'_>) {
-        parts.push_str_unescaped(render_markdown(self.0));
+        parts.push_string_unescaped(render_markdown(self.0));
     }
 }
 
-/// pulldown-cmark passes raw html through and does not restrict link schemes,
-/// so its output must be sanitized before it is written unescaped
 fn render_markdown(source: &str) -> String {
     let options = pulldown_cmark::Options::ENABLE_TABLES
         | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
@@ -88,21 +82,23 @@ fn render_markdown(source: &str) -> String {
         .to_string()
 }
 
-/// recursive call is boxed because rust rejects unboxed recursion in async fn
-pub async fn render_comments(cx: &Cx, comments: &[Comment], parent_id: Option<i64>) -> Result {
+pub async fn render_comments<'a>(
+    cx: &'a Cx,
+    comments: &'a [Comment],
+    parent_id: Option<i64>,
+) -> Result<BoxView<'a>> {
     let children: Vec<&Comment> = comments
         .iter()
         .filter(|comment| comment.parent_id == parent_id)
         .collect();
 
-    let mut rendered: Vec<(&Comment, View)> = Vec::with_capacity(children.len());
+    let mut rendered: Vec<(&Comment, BoxView<'a>)> = Vec::with_capacity(children.len());
     for comment in children {
         let subtree = Box::pin(render_comments(cx, comments, Some(comment.id))).await?;
         rendered.push((comment, subtree));
     }
 
-    view! {
-        cx =>
+    Ok(view! {
         for (comment, subtree) in rendered {
             <div class="mt-3 border-l border-border pl-3">
                 <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -114,6 +110,7 @@ pub async fn render_comments(cx: &Cx, comments: &[Comment], parent_id: Option<i6
             </div>
         }
     }
+    .boxed())
 }
 
 #[cfg(test)]
