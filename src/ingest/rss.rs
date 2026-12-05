@@ -9,11 +9,8 @@ use crate::{
     repo::{articles::Incoming, sources::Source},
 };
 
-/// a feed description is a teaser, not the article; anything longer is the
-/// publisher inlining the whole post
 const MAX_SUMMARY: usize = 500;
 
-/// feed tags are a hint, not a taxonomy, so only the first few are kept
 const MAX_TAGS: usize = 5;
 
 const USER_AGENT: &str = concat!(
@@ -25,7 +22,6 @@ const USER_AGENT: &str = concat!(
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub enum Fetched {
-    /// the server answered 304, so the stored validators still hold
     Unchanged,
     Feed {
         items: Vec<Incoming>,
@@ -34,22 +30,15 @@ pub enum Fetched {
     },
 }
 
-/// a clone shares the connection pool, so every source reuses one agent
 pub fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .user_agent(USER_AGENT)
         .timeout_global(Some(Duration::from_secs(20)))
-        // 304 is the point of a conditional request, so a status cannot be an error
         .http_status_as_error(false)
         .build()
         .into()
 }
 
-/// blocking; the worker runs this on the blocking pool.
-///
-/// a 200 where a 304 was expected is normal: a cdn can serve one resource from
-/// nodes whose validators differ, so the etag we send back may be another
-/// node's. dedup absorbs the reply, which is why a miss only costs bandwidth
 pub fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Fetched, Error> {
     let mut request = agent.get(&source.rss_url);
     if let Some(etag) = &source.etag {
@@ -68,7 +57,6 @@ pub fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Fetched, Error> {
         return Err(format!("{status} from {}", source.rss_url).into());
     }
 
-    // headers first: reading the body consumes the response
     let etag = header(&response, "etag");
     let last_modified = header(&response, "last-modified");
     let body = response.into_body().read_to_vec()?;
@@ -80,7 +68,6 @@ pub fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Fetched, Error> {
     })
 }
 
-/// separate from `fetch` so the shape of a feed can be tested without a network
 pub fn parse(body: &[u8]) -> Result<Vec<Incoming>, Error> {
     let feed = feed_rs::parser::parse(body)?;
     Ok(feed.entries.into_iter().filter_map(incoming).collect())
@@ -94,14 +81,12 @@ fn header<B>(response: &Response<B>, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// an entry with no title or no usable link is not an article
 fn incoming(entry: Entry) -> Option<Incoming> {
     let title = truncate(entry.title?.content.trim(), MAX_TITLE);
     if title.is_empty() {
         return None;
     }
 
-    // atom marks the article "alternate"; rss leaves rel off entirely
     let url = entry
         .links
         .iter()
@@ -126,7 +111,6 @@ fn incoming(entry: Entry) -> Option<Incoming> {
         }
     }
 
-    // a feed with no dates still belongs on the board, dated when we saw it
     let published_at = entry
         .published
         .or(entry.updated)
@@ -142,8 +126,6 @@ fn incoming(entry: Entry) -> Option<Incoming> {
     })
 }
 
-/// summaries arrive as html and are stored as text; the empty builder keeps
-/// the words and drops every tag
 fn strip_html(input: &str) -> String {
     let text = ammonia::Builder::empty().clean(input).to_string();
     unescape(&text)
@@ -152,9 +134,6 @@ fn strip_html(input: &str) -> String {
         .join(" ")
 }
 
-/// the cleaner re-escapes what it keeps, so an ampersand would otherwise be
-/// stored as `&amp;` and shown that way. `&amp;` unwinds last, or `&amp;lt;`
-/// would decode twice
 fn unescape(input: &str) -> String {
     input
         .replace("&lt;", "<")
