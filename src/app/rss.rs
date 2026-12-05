@@ -1,6 +1,6 @@
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     router::{
         Body,
         response::{IntoResponse, Response},
@@ -22,11 +22,10 @@ impl IntoResponse for Rss {
     }
 }
 
-// explicit path overrides the /rss the module tree would derive
 #[route(GET "/rss.xml")]
 async fn feed(cx: &Cx) -> Result<Rss> {
-    let pool: &PgPool = app_context(cx);
-    let base = app_context::<BaseUrl>(cx).as_str();
+    let pool: &PgPool = context(cx);
+    let base = context::<BaseUrl>(cx).as_str();
 
     let mut items_xml = String::new();
     for item in articles::list(pool, None, None, None, 20).await? {
@@ -54,7 +53,6 @@ async fn feed(cx: &Cx) -> Result<Rss> {
     Ok(Rss(xml))
 }
 
-// titles and bodies are user-submitted, so they cannot reach the feed unescaped
 fn escape_xml(input: &str) -> String {
     input
         .replace('&', "&amp;")
