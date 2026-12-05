@@ -11,8 +11,6 @@ jobs:
   check:
     runs-on: ubuntu-latest
 
-    # the query macros were dropped, so these tests are the only thing that
-    # checks the SQL. without a database they would skip and prove nothing.
     services:
       postgres:
         image: postgres:17
@@ -33,7 +31,6 @@ jobs:
       - name: Install the toolchain
         run: rustup component add rustfmt clippy
 
-      # topcoat is a git dependency and takes minutes to build from cold
       - name: Cache cargo and target
         uses: actions/cache@v4
         with:
