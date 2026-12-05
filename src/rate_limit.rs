@@ -9,7 +9,6 @@ const WINDOW: Duration = Duration::from_secs(60);
 const IDLE_TTL: Duration = Duration::from_secs(600);
 const MAX_TRACKED: usize = 10_000;
 
-/// token bucket per client
 pub struct RateLimiter {
     buckets: Mutex<HashMap<String, Bucket>>,
 }
@@ -26,13 +25,11 @@ impl RateLimiter {
         }
     }
 
-    /// `Err(retry_after_secs)` when the caller is over its limit.
     pub fn check(&self, key: &str) -> Result<(), u64> {
         let refill_per_sec = CAPACITY / WINDOW.as_secs_f64();
         let now = Instant::now();
         let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
 
-        // an unbounded map is its own denial of service, so drop idle keys
         if buckets.len() >= MAX_TRACKED {
             buckets.retain(|_, bucket| now.duration_since(bucket.updated) < IDLE_TTL);
         }
@@ -57,8 +54,6 @@ impl RateLimiter {
     }
 }
 
-/// rightmost x-forwarded-for entry: the only one the proxy vouches for.
-/// the leftmost is client-controlled and can be rotated to defeat the limit.
 pub fn client_key(forwarded_for: Option<&str>) -> &str {
     forwarded_for
         .and_then(|value| value.rsplit(',').next())
@@ -94,7 +89,6 @@ mod tests {
 
     #[test]
     fn trusts_the_rightmost_forwarded_entry() {
-        // a client sending its own header must not be able to pick its own key
         assert_eq!(client_key(Some("1.1.1.1, 9.9.9.9")), "9.9.9.9");
         assert_eq!(client_key(Some("spoofed, 203.0.113.7")), "203.0.113.7");
         assert_eq!(client_key(Some("203.0.113.7")), "203.0.113.7");
@@ -111,7 +105,6 @@ mod tests {
     #[test]
     fn spoofed_prefixes_share_one_bucket() {
         let limiter = RateLimiter::new();
-        // same real client, rotating the part it controls
         for i in 0..CAPACITY as u32 {
             let header = format!("{i}.{i}.{i}.{i}, 203.0.113.7");
             assert!(limiter.check(client_key(Some(&header))).is_ok());
