@@ -6,12 +6,8 @@ use sqlx::postgres::PgPool;
 
 use crate::repo::{articles, sources};
 
-/// how often the worker looks for a source that is due; each source's own
-/// `fetch_every` decides whether it is actually fetched
 const TICK: Duration = Duration::from_secs(600);
 
-/// runs forever alongside the server. one failing feed must not end a run, so
-/// every source is handled on its own and only logged
 pub async fn worker(pool: PgPool) {
     let agent = rss::agent();
     let mut ticker = tokio::time::interval(TICK);
@@ -35,7 +31,6 @@ async fn run(pool: &PgPool, agent: &ureq::Agent) {
         let name = source.name.clone();
         let id = source.id;
 
-        // ureq blocks, so the fetch cannot run on a runtime worker thread
         let fetched = {
             let agent = agent.clone();
             tokio::task::spawn_blocking(move || rss::fetch(&agent, &source)).await
@@ -89,8 +84,6 @@ async fn run(pool: &PgPool, agent: &ureq::Agent) {
     }
 }
 
-/// the timestamp advances even when nothing was inserted, or a dead feed is
-/// retried on every tick
 async fn mark(pool: &PgPool, id: i64, name: &str, etag: Option<&str>, last_modified: Option<&str>) {
     if let Err(error) = sources::mark_fetched(pool, id, etag, last_modified).await {
         eprintln!("ingest {name}: could not record the fetch: {error}");
