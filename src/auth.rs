@@ -6,7 +6,7 @@ use sqlx::postgres::PgPool;
 use time::OffsetDateTime;
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     session,
 };
 
@@ -31,19 +31,17 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
         .is_ok()
 }
 
-/// not memoized: memoize needs a sync fn and this awaits the database
 pub async fn current_user(cx: &Cx) -> Result<Option<User>> {
     let Some(hash) = session::token_hash(cx).await? else {
         return Ok(None);
     };
-    let pool: &PgPool = app_context(cx);
+    let pool: &PgPool = context(cx);
     Ok(users::find_by_session(pool, hash.as_slice()).await?)
 }
 
-/// start never reuses a presented token, which is what closes session fixation
 pub async fn log_in(cx: &Cx, user_id: i64) -> Result<()> {
     let started = session::start(cx).await?;
-    let pool: &PgPool = app_context(cx);
+    let pool: &PgPool = context(cx);
     users::insert_session(
         pool,
         started.token_hash.as_slice(),
@@ -56,7 +54,7 @@ pub async fn log_in(cx: &Cx, user_id: i64) -> Result<()> {
 
 pub async fn log_out(cx: &Cx) -> Result<()> {
     if let Some(hash) = session::stop(cx).await? {
-        let pool: &PgPool = app_context(cx);
+        let pool: &PgPool = context(cx);
         users::delete_session(pool, hash.as_slice()).await?;
     }
     Ok(())
