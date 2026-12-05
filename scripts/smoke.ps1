@@ -77,9 +77,6 @@ $origin = @("-H", "Origin: $BaseUrl")
 $csrf = curl.exe -s -o NUL -w "%{http_code}" -X POST "$BaseUrl/submit" -H "Origin: https://evil.example" -d "title=csrf&author=x"
 if ($csrf -eq "403") { "  PASS  cross-origin POST rejected" } else { "  FAIL  cross-origin POST got $csrf, expected 403"; $failed++ }
 
-# validation only runs past the auth guard, so these need a real session.
-# a fresh address per run, because every run spends writes from this bucket and
-# a drained one would 429 the registration and leave the rest without a session.
 $jar = Join-Path $env:TEMP "ridgeline-smoke-jar.txt"
 if (Test-Path $jar) { Remove-Item $jar -Force }
 $who = "smoke$(Get-Random -Maximum 99999999)"
@@ -98,8 +95,6 @@ $long = "x" * 400
 $tooLong = curl.exe -s -o NUL -w "%{redirect_url}" -X POST "$BaseUrl/submit" @origin @asUser -d "title=$long&body=x"
 if ($tooLong -like "*error=too_long*") { "  PASS  over-length title rejected" } else { "  FAIL  over-length title not rejected ($tooLong)"; $failed++ }
 
-# a fresh address per run: a bucket left partly drained by an earlier run can
-# refill mid-burst and never reach the limit
 $burstIp = "203.0.113.$(Get-Random -Minimum 2 -Maximum 250)"
 $limited = $false
 for ($i = 0; $i -lt 20; $i++) {
