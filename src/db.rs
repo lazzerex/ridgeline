@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
-/// small pool, and tested on acquire because auto-suspend drops idle connections
 pub async fn connect() -> Result<PgPool, sqlx::Error> {
     let url = std::env::var("DATABASE_URL")
         .map_err(|_| sqlx::Error::Configuration("DATABASE_URL is not set".into()))?;
