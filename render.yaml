@@ -6,8 +6,7 @@ services:
     branch: master
 
     buildCommand: >-
-      cargo install --git https://github.com/tokio-rs/topcoat.git
-      --rev 84214ca9e67eaecafb2de4fe11504451d8ecb1f1 topcoat-cli --locked &&
+      cargo install topcoat-cli --version 0.12.1 --locked &&
       cargo build --release &&
       topcoat asset bundle --release
     startCommand: ./target/release/ridgeline
@@ -20,13 +19,8 @@ services:
       - key: HOST
         value: 0.0.0.0
 
-      # absolute links in the rss feed come from here rather than from the
-      # host header, which behind a proxy is whatever the client sent
       - key: PUBLIC_BASE_URL
         value: https://ridgeline-news.onrender.com
 
-      # set in the dashboard, never here. use neon's DIRECT endpoint: the
-      # -pooler host is pgbouncer in transaction mode and does not support
-      # prepared statements, which sqlx relies on.
       - key: DATABASE_URL
         sync: false
