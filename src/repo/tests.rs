@@ -1,6 +1,3 @@
-//! Queries are checked at runtime, so these are what catch a renamed column or
-//! a wrong bind type. Skips when DATABASE_URL is absent.
-
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use time::{Duration, OffsetDateTime};
 
@@ -15,8 +12,6 @@ async fn pool() -> Option<PgPool> {
         .await
         .ok()?;
 
-    // ci starts from an empty database. an applied migration is a no-op and
-    // sqlx holds an advisory lock, so tests racing here is safe
     sqlx::migrate!()
         .run(&pool)
         .await
@@ -37,7 +32,6 @@ macro_rules! pool_or_skip {
     };
 }
 
-/// unique per test, so repeated runs cannot collide on the unique indexes
 fn tag_for(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -84,7 +78,6 @@ async fn article_queries_round_trip() {
         .await
         .expect("set tag");
 
-    // exercises both LEFT JOINs and the coalesced author column
     let fetched = articles::get(&pool, id, None)
         .await
         .expect("get")
@@ -113,7 +106,6 @@ async fn article_queries_round_trip() {
         "full-text search should find it"
     );
 
-    // tags are matched outside the search_vector, so they break silently
     let by_tag = articles::search(&pool, None, &tag, None, 10)
         .await
         .expect("search by tag");
@@ -142,7 +134,6 @@ async fn keyset_pages_neither_skip_nor_repeat_a_row() {
     let user = seed_user(&pool, "pag").await;
     let tag = tag_for("page");
 
-    // every row on the same score, so the id tail is what makes the order total
     let mut created = Vec::new();
     for title in ["Page one", "Page two", "Page three"] {
         let id = articles::create(&pool, title, None, Some("body"), user.id)
@@ -199,7 +190,6 @@ async fn a_second_vote_from_the_same_user_changes_nothing() {
         .await
         .expect("create article");
 
-    // the submitter's own upvote is a row, so the article opens on 1
     let opening = articles::get(&pool, article, Some(author.id))
         .await
         .expect("get")
@@ -216,7 +206,6 @@ async fn a_second_vote_from_the_same_user_changes_nothing() {
         .expect("live");
     assert_eq!(first, 2.0);
 
-    // same direction again clears it rather than counting twice
     let toggled = votes::cast(&pool, voter.id, article, 1)
         .await
         .expect("vote")
@@ -435,7 +424,6 @@ async fn ingested_articles_dedup_on_their_canonical_url() {
         "the same link on a later run must be a no-op, not an error"
     );
 
-    // the source join is the author for a row with no submitter
     let listed = articles::list(&pool, Some(&tag), None, None, 10)
         .await
         .expect("list by tag");
@@ -512,7 +500,6 @@ async fn a_source_is_due_until_it_is_marked_fetched() {
         .await
         .expect("re-enable source");
 
-    // a 304 carries no validators; the stored ones must survive
     sources::mark_fetched(&pool, id, None, None)
         .await
         .expect("mark fetched again");
